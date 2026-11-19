@@ -63,6 +63,95 @@ async fn network_wikimedia_opus_reaches_history_without_any_media_tools() {
 }
 
 #[cfg(windows)]
+fn no_media_tools(root: &std::path::Path) -> Tools {
+    let tools = Tools::load(root.join("no-executables"));
+    for name in ["yt-dlp", "deno", "ffmpeg", "ffprobe"] {
+        assert!(tools.verified(name).is_err());
+    }
+    tools
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "télécharge un fichier Opus CC0 depuis sa page Wikimedia Commons"]
+async fn network_commons_page_reaches_history_without_any_media_tools() {
+    // Same CC0 file as the direct upload test, reached through its page.
+    let url = "https://commons.wikimedia.org/wiki/File:Inherently_funny_word.opus";
+    let root = tempfile::tempdir().unwrap();
+    let tools = no_media_tools(root.path());
+    let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+    let media = engine::analyze(&tools, url, 1, &mut cancel).await.unwrap();
+    assert_eq!(media.url, url);
+    assert_eq!(media.media_key, Some(format!("wikimedia:{}", media.id)));
+    assert!(media.id.parse::<u64>().is_ok(), "{}", media.id);
+    let path = verify_commons_audio_queue(tools, root.path(), url, &media.title, "opus", "opus").await;
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        format!("{:x}", Sha256::digest(std::fs::read(path).unwrap())),
+        "e4730fe66ec7d576d83052ea92c7997eaae3f51976284a324f81469f849edffe"
+    );
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "analyse une page vidéo CC BY-SA de Wikimedia Commons"]
+async fn network_commons_video_page_matches_the_yt_dlp_identity_and_heights() {
+    let url = "https://commons.wikimedia.org/wiki/File:CC_BY-SA_video_bumper.webm";
+    let root = tempfile::tempdir().unwrap();
+    let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+    let media = engine::analyze(&no_media_tools(root.path()), url, 1, &mut cancel)
+        .await
+        .unwrap();
+    // Values recorded with yt-dlp 2026.10.26 on the same page.
+    assert_eq!(media.media_key.as_deref(), Some("wikimedia:88799103"));
+    assert_eq!(media.title, "CC BY-SA video bumper");
+    assert_eq!(media.creator.as_deref(), Some("Eatcha"));
+    assert_eq!(media.duration, Some(4.978));
+    let mut heights: Vec<_> = media.formats.iter().filter_map(|f| f.height).collect();
+    heights.sort_unstable();
+    heights.dedup();
+    assert_eq!(heights, [240, 360, 480, 1080]);
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "télécharge un fichier FLAC de 3 Kio du domaine public depuis Archive.org"]
+async fn network_archive_item_reaches_history_without_any_media_tools() {
+    // Public Domain Mark 1.0, one original FLAC with an MP3 derivative.
+    let url = "https://archive.org/details/cow-667";
+    let root = tempfile::tempdir().unwrap();
+    let tools = no_media_tools(root.path());
+    let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+    let media = engine::analyze(&tools, url, 1, &mut cancel).await.unwrap();
+    assert_eq!(media.media_key.as_deref(), Some("archiveorg:cow-667"));
+    assert_eq!(media.creator.as_deref(), Some("Cow Of Wretchedness"));
+    let path = verify_commons_audio_queue(tools, root.path(), url, "667: Double D", "flac", "flac").await;
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(bytes.len(), 2815, "the original file, not its MP3 derivative");
+    assert_eq!(&bytes[..4], b"fLaC");
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "analyse une playlist du domaine public sur Archive.org"]
+async fn network_archive_playlist_lists_one_link_per_entry() {
+    let url = "https://archive.org/details/Election_Ads";
+    let root = tempfile::tempdir().unwrap();
+    let tools = no_media_tools(root.path());
+    let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+    let playlist = engine::analyze(&tools, url, 1, &mut cancel).await.unwrap();
+    assert!(playlist.is_playlist);
+    assert_eq!(playlist.entries.len(), 10);
+    let links: std::collections::HashSet<_> = playlist.entries.iter().map(|e| &e.url).collect();
+    assert_eq!(links.len(), 10, "each entry keeps its own link");
+    let entry = &playlist.entries[0];
+    assert_eq!(entry.media_key.as_deref(), Some(format!("archiveorg:{}", entry.id).as_str()));
+    let media = engine::analyze(&tools, &entry.url, 1, &mut cancel).await.unwrap();
+    assert_eq!(media.media_key, entry.media_key);
+    assert!(media.formats.iter().any(|f| f.ext == "mp4" && f.height == Some(240)));
+}
+
+#[cfg(windows)]
 async fn verify_commons_audio_queue(
     tools: Tools,
     root: &std::path::Path,
@@ -82,7 +171,7 @@ async fn verify_commons_audio_queue(
     let media = engine::analyze(&tools, url, 1, &mut cancel).await.unwrap();
     assert!(!media.is_playlist);
     assert_eq!(media.title, title);
-    assert_eq!(media.formats[0].ext, input_ext);
+    assert!(media.formats.iter().any(|f| f.ext == input_ext), "{:?}", media.formats);
     let queue = Queue::new(
         Storage::open(&database).unwrap(),
         tools.clone(),

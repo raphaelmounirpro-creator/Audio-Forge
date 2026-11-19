@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-const PLAYLIST_PAGE_SIZE: u32 = 200;
+pub(crate) const PLAYLIST_PAGE_SIZE: u32 = 200;
 pub const PLAYLIST_MAX_START: u32 = 9801;
 const LOCAL_DEMUXERS: &str = "mov,matroska,webm,mp3,wav,flac,ogg,aac";
 
@@ -63,11 +63,9 @@ pub async fn analyze(
         ));
     }
     #[cfg(windows)]
-    if let Some(asset) = crate::direct_media::Asset::from_url(&source) {
-        match crate::direct_media::analyze(asset, url, cancel).await {
-            Err(err) if err.code == crate::direct_media::UNSUPPORTED => {}
-            result => return result,
-        }
+    match crate::extractors::analyze(&source, start, cancel).await {
+        Err(err) if err.code == crate::extractors::UNSUPPORTED => {}
+        result => return result.map(|media| Media { url: url.into(), ..media }),
     }
     #[cfg(not(windows))]
     drop(source);
@@ -248,14 +246,9 @@ pub async fn download(
     {
         request.validate()?;
         let url = security::validate_url(&request.url)?;
-        // Height-filtered video keeps the extractor's existing selection rules.
-        if request.kind == "audio" || request.quality == 0 {
-            if let Some(asset) = crate::direct_media::Asset::from_url(&url) {
-                match crate::direct_media::download(asset, work, cancel, &mut progress).await {
-                    Err(err) if err.code == crate::direct_media::UNSUPPORTED => {}
-                    result => return result,
-                }
-            }
+        match crate::extractors::download(&url, request, work, cancel, &mut progress).await {
+            Err(err) if err.code == crate::extractors::UNSUPPORTED => {}
+            result => return result,
         }
     }
     let broker = NetworkBroker::start().await?;
