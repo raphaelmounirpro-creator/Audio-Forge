@@ -2,7 +2,17 @@
 
 Objectif : remplacer `yt-dlp`, Deno, `ffmpeg` et `ffprobe` par du code Rust intégré, sans changer ce que l'utilisateur voit ni ce qu'il peut faire. La branche `feat/sans-binaires-externes` porte ce travail.
 
-**État au 19 novembre 2026 : étape 1 en cours.** Wikimedia Commons et Archive.org n'utilisent plus `yt-dlp`. YouTube et Vimeo passent encore par `yt-dlp`, et les conversions par `ffmpeg` hors des cas WAV, FLAC et Opus déjà internes.
+**État au 19 novembre 2026 : étape 1 arrêtée à un jalon de décision.** Wikimedia Commons et Archive.org n'utilisent plus `yt-dlp`. Vimeo et YouTube ne peuvent pas être remplacés proprement : voir [Blocage : Vimeo et YouTube](#blocage--vimeo-et-youtube). Ils passent encore par `yt-dlp`, et les conversions par `ffmpeg` hors des cas WAV, FLAC et Opus déjà internes.
+
+## Blocage : Vimeo et YouTube
+
+Constats du 19 novembre 2026, avec `yt-dlp` 2026.10.26 :
+
+- **Pages `vimeo.com/<id>`.** `yt-dlp` échoue déjà sans compte, y compris sur *Big Buck Bunny* (`vimeo.com/1084537`, CC BY) : « The web client only works when logged-in ». Le client `android` ne peut pas obtenir de jeton sans session existante. AudioForge ne peut donc déjà plus analyser ces liens.
+- **Lecteur `player.vimeo.com/video/<id>`.** `yt-dlp` y obtient des MP4 complets jusqu'en 720p et des flux HLS à pistes séparées. Sa configuration publique répond pourtant `403` avec une page « Sorry » à un client qui s'identifie comme AudioForge. `yt-dlp` se présente comme Chrome.
+- **YouTube.** `yt-dlp` exécute déjà le code JavaScript du lecteur avec Deno pour résoudre les signatures et le paramètre `n`. Ces protections visent précisément les clients non officiels et évoluent souvent.
+
+Un remplacement intégré devrait donc se faire passer pour un navigateur et contourner des mesures destinées à écarter ce type de client. Cette voie n'est pas suivie sans décision explicite, et elle resterait fragile.
 
 ## Ce qui est remplacé
 
@@ -78,7 +88,7 @@ Non vérifié à cette étape : l'application installée.
 
 ## Étapes suivantes
 
-1. **Vimeo**, puis **YouTube**. Pour YouTube, une étude séparée du moteur JavaScript intégré (`rquickjs`, QuickJS-NG) précède tout retrait. Elle devra résoudre les signatures et le paramètre `n` sans Deno. Si le résultat n'est pas fiable, le travail s'arrête à ce jalon pour présenter les options.
+1. **Décision sur Vimeo et YouTube**, voir le blocage ci-dessus.
 2. Remplacement de `ffmpeg` : conversions, extraction de l'audio d'origine, MP4 compatible, MKV et WebM.
 3. Remplacement de `ffprobe` : contrôles automatiques après chaque export.
 4. Bascule : retrait des quatre exécutables et de leur installation, puis essais de l'application installée.
