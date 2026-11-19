@@ -1,6 +1,7 @@
 use crate::{
     domain::{DownloadRequest, Media, MediaDetails, MediaFormat, PlaylistEntry},
     error::{AppError, Result},
+    native_media,
     process,
     proxy::NetworkBroker,
     security,
@@ -54,13 +55,22 @@ pub async fn analyze(
     start: u32,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Media> {
-    security::validate_url(url)?;
+    let source = security::validate_url(url)?;
     if !(1..=PLAYLIST_MAX_START).contains(&start) || (start - 1) % PLAYLIST_PAGE_SIZE != 0 {
         return Err(AppError::new(
             "INVALID_SETTINGS",
             "Cette page de playlist est indisponible.",
         ));
     }
+    #[cfg(windows)]
+    if let Some(asset) = crate::direct_media::Asset::from_url(&source) {
+        match crate::direct_media::analyze(asset, url, cancel).await {
+            Err(err) if err.code == crate::direct_media::UNSUPPORTED => {}
+            result => return result,
+        }
+    }
+    #[cfg(not(windows))]
+    drop(source);
     let broker = NetworkBroker::start().await?;
     let mut args = base_args(&broker.address, tools)?;
     args.extend(
@@ -232,8 +242,22 @@ pub async fn download(
     request: &DownloadRequest,
     work: &Path,
     cancel: &mut watch::Receiver<bool>,
-    progress: impl FnMut(&str) + Send,
+    mut progress: impl FnMut(&str) + Send,
 ) -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        request.validate()?;
+        let url = security::validate_url(&request.url)?;
+        // Height-filtered video keeps the extractor's existing selection rules.
+        if request.kind == "audio" || request.quality == 0 {
+            if let Some(asset) = crate::direct_media::Asset::from_url(&url) {
+                match crate::direct_media::download(asset, work, cancel, &mut progress).await {
+                    Err(err) if err.code == crate::direct_media::UNSUPPORTED => {}
+                    result => return result,
+                }
+            }
+        }
+    }
     let broker = NetworkBroker::start().await?;
     let args = download_args(request, &broker.address, tools)?;
     let output = process::run(
@@ -242,7 +266,7 @@ pub async fn download(
         Some(work),
         cancel,
         Duration::from_secs(3600),
-        progress,
+        &mut progress,
     )
     .await?;
     let path = output
@@ -311,6 +335,28 @@ async fn convert_file(
             "FILE_EXISTS",
             "Le fichier de conversion existe déjà. Il ne sera pas écrasé.",
         ));
+    }
+    if request.kind == "audio"
+        && ext == "wav"
+        && native_media::convert_plain_wave(
+            input,
+            &output,
+            request.metadata.then_some(request.title.as_str()),
+            cancel,
+        ).await?
+    {
+        return Ok(output);
+    }
+    if request.kind == "audio"
+        && ext == "flac"
+        && native_media::convert_wave_to_flac(
+            input,
+            &output,
+            request.metadata.then_some(request.title.as_str()),
+            cancel,
+        ).await?
+    {
+        return Ok(output);
     }
     let mut args = vec![
         "-nostdin".into(),
@@ -471,6 +517,16 @@ async fn inspect(
     cancel: &mut watch::Receiver<bool>,
     local: bool,
 ) -> Result<(Vec<Value>, MediaDetails)> {
+    if *cancel.borrow() {
+        return Err(process::cancelled());
+    }
+    let native = tokio::time::timeout(Duration::from_secs(2), native_media::inspect(path)).await;
+    if *cancel.borrow() {
+        return Err(process::cancelled());
+    }
+    if let Ok(Some(report)) = native {
+        return Ok(report);
+    }
     let mut args = [
         "-v",
         "error",

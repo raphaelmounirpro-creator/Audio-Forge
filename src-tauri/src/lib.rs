@@ -1,7 +1,10 @@
+#[cfg(windows)]
+mod direct_media;
 pub mod domain;
 pub mod engine;
 pub mod error;
 pub mod install;
+mod native_media;
 pub mod process;
 pub mod proxy;
 pub mod queue;

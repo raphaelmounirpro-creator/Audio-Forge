@@ -516,7 +516,6 @@ impl Queue {
     }
     async fn execute(&self, task: &Task, cancel: &mut watch::Receiver<bool>) -> Result<()> {
         let root = checked_destination(&task.request.destination)?;
-        self.tools.verified("ffprobe")?;
         let work = root.join(format!(".audioforge-{}", task.id));
         clean_work(&root, &task.id)?;
         std::fs::create_dir(&work)?;
