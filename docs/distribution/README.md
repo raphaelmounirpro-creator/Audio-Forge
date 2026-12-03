@@ -21,7 +21,7 @@ Les points restants sont dans [STATUS.json](STATUS.json).
 1. Résoudre les points de STATUS.json : conditions du runtime C MSVC lié statiquement et revue humaine des notices générées.
 2. Vérifier que le paquet destiné à la release correspond à l’empreinte du paquet installé et testé dans Sandbox. Le [rapport de validation](VALIDATION.md#validation-du-paquet-actuel--18-novembre-2026) consigne le téléchargement des composants et la conversion réussis dans l’application.
 3. Exécuter `npm run release:check`.
-4. Créer la GitHub Release `v0.1.0` depuis le commit validé, avec l'installateur reconstruit et SHA256SUMS. Indiquer clairement son absence de signature si l'admission est encore en attente.
-5. Télécharger les fichiers depuis la release publique et comparer leurs empreintes. Mettre à jour la page de téléchargement puis la candidature avec cette URL.
+4. Pour chaque nouvelle version signée, définir le même numéro dans `package.json` et `src-tauri/tauri.conf.json`, puis lancer le workflow **Windows - validation et signature SignPath** sur `main` avec l’option `sign`. Utiliser un numéro sans tag ni brouillon existant. Après les validations et la signature, le workflow prépare un brouillon GitHub Releases lié au commit construit, avec `AudioForge_<version>_x64-setup.exe` et `SHA256SUMS.txt`.
+5. Vérifier l’installateur et les notes de version dans le brouillon avant de le publier. Télécharger ensuite les fichiers publics et comparer leurs empreintes. Mettre à jour la page de téléchargement puis la candidature avec cette URL.
 
 La publication de sources seules ne satisfait pas à elle seule l’exigence SignPath d’un logiciel déjà diffusé sous la forme à signer. Une version non signée peut être publiée une fois les points de STATUS.json résolus.

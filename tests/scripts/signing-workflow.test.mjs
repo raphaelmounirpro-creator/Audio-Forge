@@ -52,3 +52,22 @@ test("le programme est signé avant NSIS et sa signature préservée pendant le 
     "src-tauri/target/release/audioforge.exe",
   );
 });
+
+test("le brouillon joint uniquement l’installateur signé et son empreinte", () => {
+  const draft = workflow.jobs["release-draft"];
+  assert.equal(draft.needs, "windows");
+  assert.equal(
+    draft.if,
+    "github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'",
+  );
+  assert.deepEqual(draft.permissions, { actions: "read", contents: "write" });
+  const windowsSteps = workflow.jobs.windows.steps;
+  const check = windowsSteps.findIndex((step) => step.run === "npm run release:check");
+  const review = windowsSteps.findIndex((step) => step.with?.name === "AudioForge-signed-review");
+  assert.ok(check >= 0 && check < review);
+  assert.match(windowsSteps[review - 1].run, /verify-code-signature\.mjs/);
+  assert.match(draft.steps[0].run, /gh run download .*--name AudioForge-signed-review/);
+  assert.match(draft.steps[0].run, /\[\[ "\$actual" == "\$expected" \]\]/);
+  assert.match(draft.steps[0].run, /gh release create "\$tag" "\$installer" SHA256SUMS\.txt/);
+  assert.match(draft.steps[0].run, /--draft --target "\$GITHUB_SHA"/);
+});

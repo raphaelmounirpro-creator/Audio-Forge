@@ -24,6 +24,8 @@ jobs:
     if: github.repository == 'raphaelmounirpro-creator/Audio-Forge' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.sign) && 'signpath-production' || 'unsigned-validation' }}
     env:
       RUSTUP_TOOLCHAIN: "1.98.1"
@@ -63,6 +65,8 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version de publication non prise en charge.' }
+          $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($tauriVersion -cne $version) { throw 'Les versions npm et Tauri doivent correspondre.' }
           "value=$version" >> $env:GITHUB_OUTPUT
       - run: npm ci
       - run: npm run tools:fetch
@@ -144,9 +148,12 @@ jobs:
       - name: Vérifier l'installateur signé
         if: github.event_name == 'workflow_dispatch' && inputs.sign
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
         run: |
           $files = @(Get-ChildItem -LiteralPath .local/signpath/installer -Filter *.exe -File)
           if ($files.Count -ne 1) { throw 'Un seul installateur signé est attendu.' }
+          if ($files[0].Name -cne "AudioForge_${env:RELEASE_VERSION}_x64-setup.exe") { throw 'Le nom de l’installateur signé ne correspond pas à la version.' }
           node scripts/verify-code-signature.mjs $files[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $files[0].Name | Set-Content .local/signpath/installer/SHA256SUMS.txt
@@ -161,3 +168,38 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+
+  release-draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Joindre l’installateur signé au brouillon GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh run download "$GITHUB_RUN_ID" --name AudioForge-signed-review --dir signed
+          cd signed/installer
+          installer="AudioForge_${RELEASE_VERSION}_x64-setup.exe"
+          test -s "$installer"
+          expected="$(tr -d '\r' < SHA256SUMS.txt)"
+          actual="$(sha256sum -- "$installer")"
+          [[ "$actual" == "$expected" ]]
+          tag="v$RELEASE_VERSION"
+          drafts_and_releases="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')"
+          tag_refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')"
+          if grep -Fxq "$tag" <<< "$drafts_and_releases" ||
+            grep -Fxq "refs/tags/$tag" <<< "$tag_refs"; then
+            echo "::error::Le brouillon, la version ou le tag $tag existe déjà. Choisissez un numéro de version disponible."
+            exit 1
+          fi
+          gh release create "$tag" "$installer" SHA256SUMS.txt \
+            --draft --target "$GITHUB_SHA" --title "AudioForge $RELEASE_VERSION" --generate-notes
