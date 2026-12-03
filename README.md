@@ -4,9 +4,11 @@ Application Windows 10/11 x64 en français pour récupérer des contenus audio e
 
 ## Téléchargement
 
-[**Télécharger le code source (ZIP)**](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/feat/sans-binaires-externes.zip)
+[**Télécharger le code source de la branche principale (ZIP)**](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/main.zip)
 
-**Installateur Windows x64 en préparation.** Le ZIP contient les sources pour compiler AudioForge. Voir [l’état de l’installateur Windows](docs/distribution/README.md).
+**Installateur Windows x64 en préparation.** Le ZIP sert à compiler AudioForge. Les installateurs publics seront disponibles sur [GitHub Releases](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases). Voir [l’état de l’installateur Windows](docs/distribution/README.md).
+
+La mise à jour d’AudioForge depuis l’application n’est pas encore disponible. Si une version de développement est déjà installée, fermez AudioForge et lancez `npm run app:update` depuis une copie à jour du dépôt. Avec les outils de compilation installés, cette commande reconstruit et met à jour l’application en conservant l’historique, les réglages et les composants téléchargés.
 
 ## But du projet
 
