@@ -1,5 +1,7 @@
 use crate::{
-    domain::{DownloadRequest, Media, MediaDetails, MediaFormat, PlaylistEntry},
+    domain::{
+        thumbnail_url, DownloadRequest, Media, MediaDetails, MediaFormat, MusicInfo, PlaylistEntry,
+    },
     error::{AppError, Result},
     native_media,
     process,
@@ -171,12 +173,43 @@ fn parse_media_page(output: &str, source: &str, start: u32) -> Result<Media> {
         title: data["title"].as_str().unwrap_or("Média sans titre").into(),
         creator: creator(&data),
         duration: data["duration"].as_f64(),
+        music: if is_playlist {
+            MusicInfo::default()
+        } else {
+            music(&data)
+        },
         formats,
         entries,
         is_playlist,
         media_key: if is_playlist { None } else { media_key(&data) },
         next_start,
     })
+}
+
+/// Music credits as yt-dlp reports them. The channel stays separate: it
+/// may be a broadcaster rather than the performer.
+fn music(data: &Value) -> MusicInfo {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| text.chars().filter(|c| !c.is_control()).take(500).collect())
+    };
+    let artists = data["artists"].as_array().map(|list| {
+        list.iter()
+            .filter_map(&text)
+            .collect::<Vec<String>>()
+            .join(", ")
+    });
+    MusicInfo {
+        track: text(&data["track"]),
+        artist: artists
+            .filter(|joined| !joined.is_empty())
+            .or_else(|| text(&data["artist"])),
+        channel: text(&data["channel"]).or_else(|| text(&data["uploader"])),
+        thumbnail: text(&data["thumbnail"]).filter(|url: &String| thumbnail_url(url).is_ok()),
+    }
 }
 
 fn creator(data: &Value) -> Option<String> {
@@ -596,6 +629,18 @@ mod tests {
         let media = parse_media(r#"{"id":"list","title":"Liste","entries":[null,{"id":"a","title":"Titre","url":"https://vimeo.com/123"},{"id":"b","url":"file:///secret"}]}"#, "https://vimeo.com/showcase/1").unwrap();
         assert!(media.is_playlist);
         assert_eq!(media.entries.len(), 1);
+    }
+    #[test]
+    fn music_credits_stay_apart_from_the_channel() {
+        let media = parse_media(r#"{"id":"a","title":"Daft Punk - One More Time","track":"One More Time","artists":["Daft Punk"],"channel":"Daft Punk","thumbnail":"https://i.ytimg.com/vi/a/maxresdefault.jpg"}"#, "https://youtu.be/a").unwrap();
+        assert_eq!(media.music.track.as_deref(), Some("One More Time"));
+        assert_eq!(media.music.artist.as_deref(), Some("Daft Punk"));
+        assert!(media.music.thumbnail.is_some());
+        let boss = parse_media(r#"{"id":"b","title":"BOSS","channel":"Une chaîne","thumbnail":"https://evil.example/x.jpg"}"#, "https://youtu.be/b").unwrap();
+        assert_eq!(boss.music.artist, None);
+        assert_eq!(boss.music.track, None);
+        assert_eq!(boss.music.channel.as_deref(), Some("Une chaîne"));
+        assert_eq!(boss.music.thumbnail, None);
     }
     #[test]
     fn formats_exclude_unsupported_protocols() {

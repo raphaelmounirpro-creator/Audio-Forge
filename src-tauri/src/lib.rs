@@ -4,9 +4,11 @@ pub mod error;
 #[cfg(windows)]
 mod extractors;
 pub mod install;
+pub mod mp3_tags;
 mod native_media;
 #[cfg(windows)]
 mod net;
+mod playlist;
 pub mod process;
 pub mod proxy;
 pub mod queue;
@@ -128,6 +130,41 @@ mod desktop {
     ) -> Result<Task> {
         queue.enqueue_media(request, allow_existing, details.unwrap_or_default())
     }
+    /// Preview of a video thumbnail, fetched only when the user asks for it.
+    #[tauri::command]
+    async fn fetch_thumbnail(url: String) -> Result<String> {
+        let (_tx, mut cancel) = watch::channel(false);
+        let bytes = crate::mp3_tags::fetch_thumbnail(&url, &mut cancel).await?;
+        crate::mp3_tags::data_url(&bytes)
+    }
+    #[derive(serde::Serialize)]
+    struct LocalCover {
+        path: String,
+        preview: String,
+    }
+    #[tauri::command]
+    async fn choose_cover_image(app: tauri::AppHandle) -> Result<Option<LocalCover>> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let selection = app
+                .dialog()
+                .file()
+                .set_title("Choisir une image de pochette")
+                .add_filter("Images JPEG, PNG ou WebP", crate::domain::COVER_EXTENSIONS)
+                .blocking_pick_file();
+            selection
+                .map(|path| {
+                    let path = path.into_path().map_err(AppError::internal)?;
+                    let (path, bytes) = crate::mp3_tags::read_local(&path)?;
+                    Ok(LocalCover {
+                        path: path.display().to_string(),
+                        preview: crate::mp3_tags::data_url(&bytes)?,
+                    })
+                })
+                .transpose()
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
     #[tauri::command]
     fn get_profiles(queue: State<'_, AppQueue>) -> Result<Vec<Profile>> {
         queue.profiles()
@@ -171,7 +208,7 @@ mod desktop {
                 .dialog()
                 .file()
                 .set_title("Importer une liste de liens")
-                .add_filter("Liste de liens TXT", &["txt"])
+                .add_filter("Listes de liens TXT, M3U et M3U8", &["txt", "m3u", "m3u8"])
                 .blocking_pick_file();
             selection
                 .map(|path| {
@@ -179,6 +216,32 @@ mod desktop {
                     crate::security::read_link_list(&path)
                 })
                 .transpose()
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+    #[tauri::command]
+    async fn export_playlist(
+        app: tauri::AppHandle,
+        queue: State<'_, AppQueue>,
+        ids: Vec<String>,
+    ) -> Result<bool> {
+        let queue = queue.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let selection = app
+                .dialog()
+                .file()
+                .set_title("Enregistrer la playlist")
+                .set_file_name("Playlist AudioForge.m3u8")
+                .add_filter("Playlist M3U8", &["m3u8"])
+                .blocking_save_file();
+            let Some(selection) = selection else {
+                return Ok(false);
+            };
+            let path = selection.into_path().map_err(AppError::internal)?;
+            let tracks = queue.playlist_tracks(&ids)?;
+            crate::playlist::write(&path, &tracks)?;
+            Ok(true)
         })
         .await
         .map_err(AppError::internal)?
@@ -309,11 +372,14 @@ mod desktop {
                 cancel_tools_install,
                 analyze_media,
                 enqueue_download,
+                fetch_thumbnail,
+                choose_cover_image,
                 get_profiles,
                 save_profile,
                 remove_profile,
                 choose_local_media,
                 import_link_list,
+                export_playlist,
                 get_file_sizes,
                 find_existing,
                 find_duplicates,

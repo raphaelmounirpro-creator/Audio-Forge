@@ -284,6 +284,21 @@ impl Client {
         serde_json::from_slice(&body).map_err(|_| network("La réponse du site est illisible."))
     }
 
+    /// Small image such as a video thumbnail, whatever its announced type:
+    /// the caller checks its first bytes.
+    pub(crate) fn image(&self, url: &Url, hosts: Hosts, limit: usize) -> Result<Vec<u8>> {
+        let response = self.request(
+            url,
+            "GET",
+            hosts,
+            "Accept: image/jpeg, image/png, image/webp\r\n",
+        )?;
+        if response.status != 200 {
+            return Err(status_error(response.status));
+        }
+        response.body(limit)
+    }
+
     /// Checks that a media file answers, without transferring its content.
     pub(crate) fn head(&self, url: &Url, hosts: Hosts) -> Result<Response<'_>> {
         let response = self.request(url, "HEAD", hosts, "")?;

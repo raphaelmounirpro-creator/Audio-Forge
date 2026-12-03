@@ -9,7 +9,7 @@ test('navigation, liens invalides et absence de débordement',async({page},testI
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByRole('navigation')).toBeVisible();
   await page.screenshot({path:`test-results/${testInfo.project.name}-home.png`,fullPage:true});
-  for(const label of ['Téléchargements','Historique','Paramètres','À propos']) {
+  for(const label of ['Téléchargements','Bibliothèque','Historique','Paramètres','À propos']) {
     await page.getByRole('button',{name:label,exact:true}).click();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   }
@@ -23,4 +23,48 @@ test('formulaire utilisable au clavier',async({page})=>{
   await page.keyboard.type('https://vimeo.com/123');
   await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'Analyser les liens'})).toBeFocused();
   await page.keyboard.press('Enter');await expect(page.getByRole('alert')).toContainText('application Windows');
+});
+
+test("bibliothèque avec un média de test, sélection au clavier et texte agrandi", async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async (command: string) => {
+          if (command === "get_settings") {
+            return { destination: "D:\\Musique", audioFormat: "mp3", videoFormat: "mp4", mp3Bitrate: 192, concurrency: 2, metadata: true };
+          }
+          if (command === "get_tasks") {
+            return [{
+              id: "exemple",
+              status: "completed",
+              createdAt: 1,
+              path: "D:\\Musique\\Été à Namur.mp3",
+              request: { kind: "audio", format: "mp3", bitrate: 192, title: "Été à Namur" },
+              details: { creator: "Enregistrement de test", duration: 180 },
+            }];
+          }
+          if (command === "plugin:event|listen") return 1;
+          if (command === "export_playlist") return true;
+          return [];
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  if (testInfo.project.name === "text-zoom") {
+    await page.evaluate(() => { document.documentElement.style.zoom = "1.3"; });
+  }
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Été à Namur" })).toBeVisible();
+  const checkbox = page.getByRole("checkbox", { name: "Inclure Été à Namur dans la playlist" });
+  await checkbox.focus();
+  await page.keyboard.press("Space");
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByText("1 fichier sélectionné")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: `test-results/${testInfo.project.name}-bibliotheque.png`, fullPage: true });
+  await page.getByRole("button", { name: "Exporter en M3U8" }).click();
+  await expect(page.getByText("Playlist M3U8 enregistrée.")).toBeVisible();
 });

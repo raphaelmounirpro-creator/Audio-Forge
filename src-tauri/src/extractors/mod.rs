@@ -296,6 +296,7 @@ mod tests {
             bitrate: 192,
             destination: "C:/A".into(),
             metadata: false,
+            tags: None,
         }
     }
 

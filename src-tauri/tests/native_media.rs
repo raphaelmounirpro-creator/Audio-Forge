@@ -4,6 +4,29 @@ use std::{path::PathBuf, time::Duration};
 
 #[tokio::test]
 #[cfg(windows)]
+#[ignore = "télécharge les composants verrouillés dans un profil temporaire vierge"]
+async fn network_fresh_profile_installs_all_verified_tools() {
+    use audioforge_lib::install::{curl_fetch, install, sources};
+
+    let profile = tempfile::tempdir().unwrap();
+    let tools = Tools::load(profile.path().join("tools"));
+    let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+    let pinned = sources();
+    assert!(tools.status().iter().all(|tool| !tool.ready));
+    install(&tools, &pinned, &mut cancel, curl_fetch, |step| {
+        if step.stage != "download" {
+            eprintln!("{} : {}", step.repository, step.stage);
+        }
+    })
+    .await
+    .expect("installation des composants verrouillés");
+    for tool in tools.status() {
+        assert!(tool.ready, "{} : {}", tool.name, tool.detail);
+    }
+}
+
+#[tokio::test]
+#[cfg(windows)]
 #[ignore = "télécharge un média public CC0 depuis Wikimedia Commons"]
 async fn network_wikimedia_download_reaches_persistent_history() {
     // CC0, Ryan Junell et Creative Commons, URL stable du fichier original.
@@ -196,6 +219,7 @@ async fn verify_commons_audio_queue(
         bitrate: 192,
         destination,
         metadata: true,
+        tags: None,
     };
     let task_id = queue.enqueue(request.clone(), false).unwrap().id;
     queue.start();
@@ -267,6 +291,7 @@ async fn native_service_converts_and_validates_all_audio_formats() {
             bitrate: 192,
             destination: root.path().display().to_string(),
             metadata: true,
+            tags: None,
         };
         let path = engine::convert(&tools, &source, &request, &work, &mut cancel)
             .await
@@ -456,6 +481,7 @@ async fn native_flac_roundtrips_pcm_and_tags_without_media_executables() {
             bitrate: 192,
             destination: work.display().to_string(),
             metadata: true,
+            tags: None,
         };
         let output = engine::convert_local(&no_tools, &source, &request, &work, &mut cancel)
             .await
@@ -595,6 +621,7 @@ async fn native_service_extracts_original_audio_and_produces_compatible_mp4() {
         bitrate: 192,
         destination: root.path().display().to_string(),
         metadata: false,
+        tags: None,
     };
     assert!(
         engine::validate_output(&tools, &source, &request, &mut cancel)

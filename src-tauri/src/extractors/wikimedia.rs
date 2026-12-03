@@ -83,6 +83,7 @@ impl Extractor for Wikimedia {
                     title: file.title,
                     creator: file.creator,
                     duration: file.duration,
+                    music: Default::default(),
                     formats: file.variants.iter().map(Variant::format).collect(),
                     entries: Vec::new(),
                     is_playlist: false,
@@ -102,6 +103,7 @@ impl Extractor for Wikimedia {
                     title,
                     creator: None,
                     duration: None,
+                    music: Default::default(),
                     formats: vec![MediaFormat {
                         id: ext.into(),
                         ext: ext.into(),

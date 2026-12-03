@@ -112,3 +112,16 @@ export function validateUrl(input: string): string | null {
     return "Ce lien ne semble pas valide. Collez son adresse HTTPS complète.";
   }
 }
+
+/**
+ * "Artiste - Titre" when the video title has exactly one spaced dash
+ * separating two non-empty parts; otherwise nothing is guessed.
+ */
+export function splitArtistTitle(
+  title: string,
+): { artist: string; title: string } | null {
+  const parts = title.split(/\s[-–—]\s/);
+  if (parts.length !== 2) return null;
+  const [artist, rest] = parts.map((part) => part.trim());
+  return artist && rest ? { artist, title: rest } : null;
+}

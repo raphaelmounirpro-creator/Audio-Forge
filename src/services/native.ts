@@ -55,6 +55,10 @@ export const native = {
     allowExisting = false,
     details?: MediaDetails,
   ) => call<Task>("enqueue_download", { request, allowExisting, details }),
+  /** Thumbnail preview as a data: address, fetched only on request. */
+  thumbnail: (url: string) => call<string>("fetch_thumbnail", { url }),
+  chooseCover: () =>
+    call<{ path: string; preview: string } | null>("choose_cover_image"),
   profiles: () => call<Profile[]>("get_profiles"),
   saveProfile: (profile: Profile) =>
     call<Profile[]>("save_profile", { profile }),
@@ -62,6 +66,7 @@ export const native = {
   chooseLocalMedia: (output: OutputOptions) =>
     call<Task | null>("choose_local_media", { output }),
   importLinks: () => call<string | null>("import_link_list"),
+  exportPlaylist: (ids: string[]) => call<boolean>("export_playlist", { ids }),
   fileSizes: (ids: string[]) =>
     call<Record<string, number | null>>("get_file_sizes", { ids }),
   existing: (urls: string[]) => call<ExistingFile[]>("find_existing", { urls }),

@@ -204,7 +204,10 @@ pub fn local_file(path: &Path, extensions: &[&str]) -> Result<PathBuf> {
 pub fn read_link_list(path: &Path) -> Result<String> {
     use std::io::Read;
     const MAX_SIZE: u64 = 128 * 1024;
-    let path = local_file(path, &["txt"])?;
+    let path = local_file(path, &["txt", "m3u", "m3u8"])?;
+    let playlist = !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(MAX_SIZE + 1)
@@ -212,7 +215,7 @@ pub fn read_link_list(path: &Path) -> Result<String> {
     if bytes.len() as u64 > MAX_SIZE {
         return Err(AppError::new(
             "INVALID_SETTINGS",
-            "La liste TXT dépasse 128 Kio.",
+            "La liste de liens dépasse 128 Kio.",
         ));
     }
     let text = String::from_utf8(bytes)
@@ -221,15 +224,46 @@ pub fn read_link_list(path: &Path) -> Result<String> {
         .ok_or_else(|| {
             AppError::new(
                 "INVALID_SETTINGS",
-                "Enregistrez la liste TXT au format UTF-8.",
+                "Enregistrez la liste de liens au format UTF-8.",
             )
         })?;
-    Ok(text.trim_start_matches('\u{feff}').to_owned())
+    let text = text.trim_start_matches('\u{feff}');
+    if !playlist {
+        return Ok(text.to_owned());
+    }
+    if text
+        .lines()
+        .any(|line| line.trim_start().starts_with("#EXT-X-"))
+    {
+        return Err(AppError::new(
+            "INVALID_PLAYLIST",
+            "Choisissez une playlist de liens publics. Ce fichier est un manifeste vidéo HLS.",
+        ));
+    }
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && !line.chars().any(char::is_whitespace))
+        .filter(|line| validate_url(line).is_ok())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m3u_import_keeps_only_supported_public_links() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("liens.M3U8");
+        std::fs::write(&path, "\u{feff}#EXTM3U\r\n#EXTINF:-1,Été\r\nhttps://vimeo.com/1\r\n./local.mp3\r\nhttps://127.0.0.1/\r\nhttps://evil.test/\r\nhttps://youtu.be/example\r\n").unwrap();
+        assert_eq!(
+            read_link_list(&path).unwrap(),
+            "https://vimeo.com/1\nhttps://youtu.be/example"
+        );
+        std::fs::write(&path, "#EXTM3U\n#EXT-X-VERSION:3\nhttps://vimeo.com/1").unwrap();
+        assert_eq!(read_link_list(&path).unwrap_err().code, "INVALID_PLAYLIST");
+    }
     #[test]
     fn import_accepts_utf8_bom_and_refuses_oversize_and_binary() {
         let root = tempfile::tempdir().unwrap();

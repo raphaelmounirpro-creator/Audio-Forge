@@ -20,12 +20,15 @@ const mock = vi.hoisted(() => ({
   subscribeTools: vi.fn(),
   subscribe: vi.fn(),
   analyze: vi.fn(),
+  thumbnail: vi.fn(),
+  chooseCover: vi.fn(),
   enqueue: vi.fn(),
   profiles: vi.fn(),
   saveProfile: vi.fn(),
   fileSizes: vi.fn(),
   retryFailed: vi.fn(),
   importLinks: vi.fn(),
+  exportPlaylist: vi.fn(),
   chooseLocalMedia: vi.fn(),
   existing: vi.fn(),
   duplicates: vi.fn(),
@@ -135,6 +138,48 @@ async function analyzeLink(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
 }
 describe("parcours natifs avec IPC simulé", () => {
+  it("prépare les composants manquants puis reprend automatiquement la première analyse", async () => {
+    mock.tools.mockResolvedValue([tool("yt-dlp", false)]);
+    mock.installTools.mockResolvedValue([tool("yt-dlp", true)]);
+    render(<App />);
+    await analyzeLink(userEvent.setup());
+    await screen.findByText(media.title);
+    expect(mock.installTools).toHaveBeenCalledTimes(1);
+    expect(mock.installTools.mock.invocationCallOrder[0]).toBeLessThan(
+      mock.analyze.mock.invocationCallOrder[0]!,
+    );
+    expect(mock.analyze).toHaveBeenCalledWith(media.url);
+  });
+  it("retrouve les médias terminés et exporte les fichiers dans l'ordre de sélection", async () => {
+    const user = userEvent.setup();
+    const song = task("completed");
+    const video = {
+      ...song,
+      id: "two",
+      path: "C:\\Downloads\\film.mp4",
+      request: { ...song.request, title: "Court métrage", kind: "video" as const, format: "mp4" },
+    };
+    mock.tasks.mockResolvedValue([
+      { ...song, request: { ...song.request, tags: { title: "Été à Namur", artist: "Voix locale" } } },
+      video,
+      { ...task("failed"), id: "failed" },
+    ]);
+    mock.exportPlaylist.mockResolvedValue(true);
+    mock.open.mockResolvedValue(undefined);
+    render(<App />);
+    await screen.findByLabelText("Vos liens audio ou vidéo");
+    await user.click(screen.getByRole("button", { name: "Bibliothèque" }));
+    await user.click(screen.getByRole("checkbox", { name: "Inclure Court métrage dans la playlist" }));
+    await user.type(screen.getByRole("textbox", { name: "Rechercher dans la bibliothèque" }), "ete");
+    expect(screen.queryByRole("heading", { name: "Court métrage" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: media.title })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Inclure Été à Namur dans la playlist" }));
+    await user.click(screen.getByRole("button", { name: "Lire Été à Namur" }));
+    expect(mock.open).toHaveBeenCalledWith("one", false);
+    await user.click(screen.getByRole("button", { name: "Exporter en M3U8" }));
+    expect(mock.exportPlaylist).toHaveBeenCalledWith(["two", "one"]);
+    expect(await screen.findByText("Playlist M3U8 enregistrée.")).toBeVisible();
+  });
   it("enregistre un profil appliqué et transmet ses options à la conversion locale", async () => {
     const user = userEvent.setup();
     mock.saveProfile.mockImplementation(async (profile: unknown) => [profile]);
@@ -173,7 +218,7 @@ describe("parcours natifs avec IPC simulé", () => {
     );
     render(<App />);
     await user.click(
-      await screen.findByRole("button", { name: "Importer une liste TXT" }),
+      await screen.findByRole("button", { name: "Importer une liste TXT ou M3U" }),
     );
     expect(screen.getByLabelText("Vos liens audio ou vidéo")).toHaveValue(
       "https://vimeo.com/1\nhttps://vimeo.com/2",
@@ -221,6 +266,10 @@ describe("parcours natifs avec IPC simulé", () => {
     );
     await screen.findByText(media.title);
     await user.selectOptions(screen.getByLabelText("Format"), "flac");
+    const destination = "D:\\Musique\\Titres autorisés";
+    mock.folder.mockResolvedValue(destination);
+    await user.click(screen.getByRole("button", { name: "Changer de dossier" }));
+    expect(await screen.findByText(destination)).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Ajouter aux téléchargements" }),
     );
@@ -230,7 +279,7 @@ describe("parcours natifs avec IPC simulé", () => {
           url: media.url,
           format: "flac",
           kind: "audio",
-          destination: settings.destination,
+          destination,
         }),
         false,
         { creator: media.creator, duration: media.duration },
@@ -239,6 +288,98 @@ describe("parcours natifs avec IPC simulé", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "1 tâche ajoutée",
     );
+  });
+  it("propose BOSS sans artiste, puis écrit le crédit saisi et la miniature choisie", async () => {
+    const user = userEvent.setup();
+    const boss: Media = {
+      ...media,
+      url: "https://www.youtube.com/watch?v=b2daf17c",
+      title: "BOSS",
+      music: {
+        channel: "Une chaîne",
+        thumbnail: "https://i.ytimg.com/vi/b2daf17c/maxresdefault.jpg",
+      },
+    };
+    mock.analyze.mockResolvedValue(boss);
+    mock.thumbnail.mockResolvedValue("data:image/jpeg;base64,/9j/");
+    render(<App />);
+    await analyzeLink(user);
+    const title = await screen.findByLabelText("Titre");
+    expect(title).toHaveValue("BOSS");
+    expect(screen.getByLabelText("Artiste")).toHaveValue("");
+    expect(screen.getByLabelText("Chaîne YouTube")).toHaveValue("Une chaîne");
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Récupérer la miniature de la vidéo comme pochette",
+      }),
+    );
+    expect(await screen.findByAltText("Pochette retenue")).toHaveAttribute(
+      "src",
+      "data:image/jpeg;base64,/9j/",
+    );
+    await user.type(screen.getByLabelText("Artiste"), "Interprète");
+    await user.click(
+      screen.getByRole("button", { name: "Ajouter aux téléchargements" }),
+    );
+    await waitFor(() =>
+      expect(mock.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "BOSS",
+          tags: {
+            title: "BOSS",
+            artist: "Interprète",
+            cover: { kind: "thumbnail", url: boss.music?.thumbnail },
+          },
+        }),
+        false,
+        expect.anything(),
+      ),
+    );
+  });
+  it("sépare « Artiste - Titre » et la chaîne seulement sur demande", async () => {
+    const user = userEvent.setup();
+    mock.analyze.mockResolvedValue({
+      ...media,
+      title: "Daft Punk - One More Time",
+      music: { channel: "Diffuseur TV" },
+    });
+    render(<App />);
+    await analyzeLink(user);
+    await user.click(
+      await screen.findByRole("button", { name: "Utiliser ces deux champs" }),
+    );
+    expect(screen.getByLabelText("Titre")).toHaveValue("One More Time");
+    expect(screen.getByLabelText("Artiste")).toHaveValue("Daft Punk");
+    await user.click(
+      screen.getByRole("button", { name: "Utiliser comme artiste" }),
+    );
+    expect(screen.getByLabelText("Artiste")).toHaveValue("Diffuseur TV");
+    await user.selectOptions(screen.getByLabelText("Format"), "flac");
+    expect(screen.queryByLabelText("Artiste")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Ajouter aux téléchargements" }),
+    );
+    await waitFor(() =>
+      expect(mock.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({ format: "flac", tags: null }),
+        false,
+        expect.anything(),
+      ),
+    );
+  });
+  it("affiche l’avertissement de pochette dans l’historique", async () => {
+    mock.tasks.mockResolvedValue([
+      {
+        ...task("completed"),
+        warning: "MP3 enregistré sans pochette : Ce média est introuvable.",
+      },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Historique/ }));
+    expect(
+      await screen.findByText(/MP3 enregistré sans pochette/),
+    ).toBeInTheDocument();
   });
   it("respecte la désélection dans une playlist", async () => {
     mock.analyze.mockResolvedValue({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   History,
   House,
   Info,
+  LibraryBig,
   ListMusic,
   LoaderCircle,
   Plus,
@@ -42,6 +43,8 @@ import type {
   ToolSource,
 } from "./types";
 import { desktop, errorMessage, native } from "./services/native";
+import { MediaLibrary } from "./MediaLibrary";
+import { TagEditor, draftTags, initialDraft, type TagDraft } from "./TagEditor";
 import {
   cleanupMessage,
   duration,
@@ -69,6 +72,7 @@ const defaultSettings: Settings = {
 const navigation = [
   { id: "home", label: "Accueil", icon: House },
   { id: "downloads", label: "Téléchargements", icon: ArrowDownToLine },
+  { id: "library", label: "Bibliothèque", icon: LibraryBig },
   { id: "history", label: "Historique", icon: History },
   { id: "settings", label: "Paramètres", icon: Settings2 },
   { id: "about", label: "À propos", icon: Info },
@@ -98,6 +102,8 @@ export function App() {
     null,
   );
   const [loading, setLoading] = useState(desktop);
+  const [installing, setInstalling] = useState(false);
+  const installation = useRef<Promise<void> | null>(null);
   const report = useCallback(
     (error: unknown) => setNotice({ text: errorMessage(error), error: true }),
     [],
@@ -154,10 +160,22 @@ export function App() {
   }, [report]);
   const active = tasks.filter((t) => !terminal(t.status)).length;
   const missingTools = tools.some((t) => !t.ready);
-  function installed(list: ToolInfo[]) {
-    setTools(list);
-    if (list.every((t) => t.ready))
-      setNotice({ text: "Composants installés et vérifiés.", error: false });
+  function prepareTools(): Promise<void> {
+    if (installation.current) return installation.current;
+    setInstalling(true);
+    installation.current = native.installTools()
+      .then((list) => {
+        setTools(list);
+        if (list.some((tool) => !tool.ready)) {
+          throw new Error("Un composant reste indisponible après la vérification.");
+        }
+        notify("Composants installés et vérifiés.", false);
+      })
+      .finally(() => {
+        installation.current = null;
+        setInstalling(false);
+      });
+    return installation.current;
   }
   async function action(operation: () => Promise<unknown>) {
     try {
@@ -263,13 +281,15 @@ export function App() {
                 <ToolSetup
                   sources={sources}
                   report={report}
-                  onInstalled={installed}
+                  prepare={prepareTools}
+                  running={installing}
                 />
               )}
               {page === "home" && (
                 <Home
                   settings={settings}
                   report={report}
+                  prepare={missingTools ? prepareTools : undefined}
                   onEnqueued={async (count, skipped) => {
                     await refresh();
                     const ignored = skipped
@@ -294,12 +314,16 @@ export function App() {
                   notify={notify}
                 />
               )}
+              {page === "library" && (
+                <MediaLibrary tasks={tasks} notify={notify} />
+              )}
               {page === "settings" && (
                 <Preferences
                   initial={settings}
                   tools={tools}
                   sources={sources}
-                  onInstalled={installed}
+                  prepare={prepareTools}
+                  installing={installing}
                   report={report}
                   onSave={async (value) => {
                     await native.saveSettings(value);
@@ -334,10 +358,12 @@ export function App() {
 function Home({
   settings,
   report,
+  prepare,
   onEnqueued,
 }: {
   settings: Settings;
   report: (e: unknown) => void;
+  prepare?: (() => Promise<void>) | undefined;
   onEnqueued: (count: number, skipped: number) => Promise<void>;
 }) {
   const [input, setInput] = useState("");
@@ -359,6 +385,9 @@ function Home({
   const [adding, setAdding] = useState(false);
   const [analysis, setAnalysis] = useState("");
   const [inputError, setInputError] = useState("");
+  /** MP3 tags of each analysed single media, by link. */
+  const [drafts, setDrafts] = useState<Record<string, TagDraft>>({});
+  const tagsApply = kind === "audio" && format === "mp3";
   useEffect(() => {
     if (!desktop) return;
     let active = true;
@@ -496,13 +525,21 @@ function Home({
         count > 25
           ? "La liste contient plus de 25 liens. Analysez-la par groupes de 25."
           : count === 0
-            ? "Cette liste TXT est vide."
+            ? "Aucun lien à analyser dans cette liste."
             : "",
       );
     } catch (error) {
       report(error);
     } finally {
       setAdding(false);
+    }
+  }
+  async function chooseDestination() {
+    try {
+      const path = await native.folder();
+      if (path) setDestination(path);
+    } catch (error) {
+      report(error);
     }
   }
   async function convertLocal() {
@@ -524,6 +561,7 @@ function Home({
   );
   function clearResults() {
     setMedia([]);
+    setDrafts({});
     setSelected(new Set());
     setExisting([]);
     setConfirming(false);
@@ -549,12 +587,23 @@ function Home({
     clearResults();
     const result: Media[] = [];
     try {
+      if (prepare) {
+        setAnalysis("Préparation des composants multimédias…");
+        try {
+          await prepare();
+        } catch (error) {
+          report(error);
+          return;
+        }
+      }
       for (const [index, url] of urls.entries()) {
         setAnalysis(`Analyse du lien ${index + 1} sur ${urls.length}…`);
         try {
           const item = await native.analyze(url);
           result.push(item);
           setMedia([...result]);
+          if (!item.isPlaylist)
+            setDrafts((old) => ({ ...old, [item.url]: initialDraft(item) }));
         } catch (error) {
           report(error);
         }
@@ -637,19 +686,28 @@ function Home({
         ? chosen.filter((e) => !existingUrls.has(e.url))
         : chosen;
     const skipped = chosen.length - items.length;
+    if (
+      tagsApply &&
+      items.some((item) => drafts[item.url]?.title.trim() === "")
+    ) {
+      report(new Error("Indiquez un titre pour chaque fichier MP3."));
+      return;
+    }
     setAdding(true);
     let count = 0;
     try {
       for (const item of items) {
+        const draft = tagsApply ? drafts[item.url] : undefined;
         const request: DownloadRequest = {
           url: item.url,
-          title: item.title,
+          title: draft ? draft.title.trim() : item.title,
           kind,
           format,
           quality,
           bitrate,
           destination,
           metadata,
+          tags: draft ? draftTags(draft) : null,
         };
         try {
           await native.enqueue(
@@ -707,7 +765,7 @@ function Home({
               disabled={busy || adding}
               onClick={() => void importLinks()}
             >
-              Importer une liste TXT
+              Importer une liste TXT ou M3U
             </button>
           )}
           <button
@@ -873,14 +931,8 @@ function Home({
               type="button"
               className="secondary"
               aria-label="Choisir un dossier de destination"
-              onClick={() => {
-                void native
-                  .folder()
-                  .then((p) => {
-                    if (p) setDestination(p);
-                  })
-                  .catch(report);
-              }}
+              disabled={adding}
+              onClick={() => void chooseDestination()}
             >
               <FolderOpen size={18} />
               <span>Parcourir</span>
@@ -966,35 +1018,54 @@ function Home({
             ))}
           <div className="media-list">
             {uniqueEntries.map((item) => (
-              <label className="media-row" key={item.url}>
-                <input
-                  type="checkbox"
-                  checked={selected.has(selectedKey(item))}
-                  onChange={() =>
-                    setSelected((old) => {
-                      const next = new Set(old);
-                      if (next.has(selectedKey(item)))
-                        next.delete(selectedKey(item));
-                      else next.add(selectedKey(item));
-                      return next;
-                    })
-                  }
-                />
-                <div className="media-icon">
-                  {kind === "audio" ? (
-                    <FileAudio2 size={23} />
-                  ) : (
-                    <Film size={23} />
+              <div key={item.url}>
+                <label className="media-row">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(selectedKey(item))}
+                    onChange={() =>
+                      setSelected((old) => {
+                        const next = new Set(old);
+                        if (next.has(selectedKey(item)))
+                          next.delete(selectedKey(item));
+                        else next.add(selectedKey(item));
+                        return next;
+                      })
+                    }
+                  />
+                  <div className="media-icon">
+                    {kind === "audio" ? (
+                      <FileAudio2 size={23} />
+                    ) : (
+                      <Film size={23} />
+                    )}
+                  </div>
+                  <span className="media-copy">
+                    <strong>{item.title}</strong>
+                    <small>
+                      {new URL(item.url).hostname} · {duration(item.duration)}
+                    </small>
+                    <ExistingNote copies={copiesOf(item.url)} output={output} />
+                  </span>
+                </label>
+                {tagsApply &&
+                  drafts[item.url] &&
+                  selected.has(selectedKey(item)) && (
+                    <TagEditor
+                      id={`tags-${item.id}`}
+                      draft={drafts[item.url]}
+                      disabled={adding}
+                      report={report}
+                      update={(change) =>
+                        setDrafts((old) =>
+                          old[item.url]
+                            ? { ...old, [item.url]: change(old[item.url]) }
+                            : old,
+                        )
+                      }
+                    />
                   )}
-                </div>
-                <span className="media-copy">
-                  <strong>{item.title}</strong>
-                  <small>
-                    {new URL(item.url).hostname} · {duration(item.duration)}
-                  </small>
-                  <ExistingNote copies={copiesOf(item.url)} output={output} />
-                </span>
-              </label>
+              </div>
             ))}
           </div>
           {uniqueEntries.length === 0 && (
@@ -1028,12 +1099,25 @@ function Home({
             </div>
           )}
           <div className="result-footer">
-            <span>
-              {selected.size} sélectionné{selected.size > 1 ? "s" : ""}
-            </span>
+            <div className="result-destination">
+              <span>{plural(selected.size, "média sélectionné", "médias sélectionnés")}</span>
+              <p>
+                <strong>Dossier de téléchargement</strong>
+                <span>{destination.trim() || "Choisissez un dossier local."}</span>
+              </p>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!desktop || adding}
+                onClick={() => void chooseDestination()}
+              >
+                <FolderOpen size={18} aria-hidden="true" />
+                Changer de dossier
+              </button>
+            </div>
             <button
               className="primary"
-              disabled={!selected.size || adding || busy}
+              disabled={!selected.size || !destination.trim() || adding || busy}
               onClick={() => {
                 void enqueue("ask");
               }}
@@ -1425,6 +1509,10 @@ function TaskList({
                   {task.details?.playlist && (
                     <span>Playlist · {task.details.playlist.title}</span>
                   )}
+                  {task.request.tags?.artist && (
+                    <span>Artiste · {task.request.tags.artist}</span>
+                  )}
+                  {task.request.tags?.cover && <span>Pochette intégrée</span>}
                   {history && task.details?.creator && (
                     <span>{task.details.creator}</span>
                   )}
@@ -1460,6 +1548,11 @@ function TaskList({
                 )}
                 {task.path && <p className="file-path">{task.path}</p>}
                 {task.error && <p className="task-error">{task.error}</p>}
+                {task.warning && (
+                  <p className="task-warning" role="status">
+                    {task.warning}
+                  </p>
+                )}
                 {task.errorCode === "ENGINE_ERROR" && (
                   <p className="hint">
                     Vérifiez le lien et les composants, puis relancez la tâche.
@@ -1581,7 +1674,8 @@ function Preferences({
   initial,
   tools,
   sources,
-  onInstalled,
+  prepare,
+  installing,
   report,
   onSave,
   onTools,
@@ -1589,7 +1683,8 @@ function Preferences({
   initial: Settings;
   tools: ToolInfo[];
   sources: ToolSource[];
-  onInstalled: (tools: ToolInfo[]) => void;
+  prepare: () => Promise<void>;
+  installing: boolean;
   report: (e: unknown) => void;
   onSave: (s: Settings) => Promise<void>;
   onTools: () => Promise<void>;
@@ -1748,7 +1843,8 @@ function Preferences({
           <ToolSetup
             sources={sources}
             report={report}
-            onInstalled={onInstalled}
+            prepare={prepare}
+            running={installing}
           />
         ) : (
           <p className="hint">
@@ -1769,13 +1865,14 @@ const stageLabels: Record<ToolProgress["stage"], string> = {
 function ToolSetup({
   sources,
   report,
-  onInstalled,
+  prepare,
+  running,
 }: {
   sources: ToolSource[];
   report: (e: unknown) => void;
-  onInstalled: (tools: ToolInfo[]) => void;
+  prepare: () => Promise<void>;
+  running: boolean;
 }) {
-  const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Record<string, ToolProgress>>({});
   useEffect(() => {
     if (!desktop) return;
@@ -1796,14 +1893,11 @@ function ToolSetup({
     };
   }, [report]);
   async function install() {
-    setRunning(true);
     setProgress({});
     try {
-      onInstalled(await native.installTools());
+      await prepare();
     } catch (error) {
       report(error);
-    } finally {
-      setRunning(false);
     }
   }
   const total = sources.reduce((sum, s) => sum + s.size, 0);
@@ -1812,9 +1906,9 @@ function ToolSetup({
       <h2 id="tool-setup-title">Installer les composants multimédias</h2>
       <p>
         AudioForge s’appuie sur des logiciels libres pour analyser, télécharger
-        et convertir. Ils ne sont pas inclus dans l’installateur : AudioForge
-        les télécharge depuis leurs distributeurs officiels, vérifie leur
-        empreinte SHA-256, puis les enregistre dans votre profil Windows.
+        et convertir. La première analyse de liens prépare automatiquement
+        les composants depuis leurs distributeurs officiels. AudioForge vérifie
+        leur empreinte SHA-256 avant de les enregistrer dans votre profil Windows.
       </p>
       <ul className="source-list">
         {sources.map((s) => {

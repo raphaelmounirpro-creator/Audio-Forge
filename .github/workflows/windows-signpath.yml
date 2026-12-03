@@ -2,7 +2,7 @@ name: Windows - validation et signature SignPath
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/sans-binaires-externes]
   workflow_dispatch:
     inputs:
       sign:
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   windows:
-    if: github.repository == 'raphaelmounirpro-creator/Audio-Forge' && github.ref == 'refs/heads/main'
+    if: github.repository == 'raphaelmounirpro-creator/Audio-Forge' && (github.ref == 'refs/heads/main' || github.event_name == 'push')
     runs-on: windows-2025
     timeout-minutes: 90
     environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.sign) && 'signpath-production' || 'unsigned-validation' }}
@@ -161,3 +161,28 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+      - name: Tester l’installation et le premier démarrage sur Windows
+        shell: pwsh
+        env:
+          SIGNED_SETUP: ${{ github.event_name == 'workflow_dispatch' && inputs.sign }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = if ($env:SIGNED_SETUP -eq 'true') { '.local/signpath/installer' } else { 'src-tauri/target/release/bundle/nsis' }
+          $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Un installateur NSIS est attendu.' }
+          $root = Join-Path $env:RUNNER_TEMP 'AudioForge-test-installation'
+          $database = Join-Path $env:LOCALAPPDATA 'fr.audioforge.desktop/audioforge.sqlite'
+          if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $database)) { throw 'Le profil de test doit être vierge.' }
+          $digest = (Get-FileHash -LiteralPath $files[0].FullName).Hash
+          "SHA-256 du paquet testé : $digest"
+          $setup = Start-Process -FilePath $files[0].FullName -ArgumentList '/S', "/D=$root" -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "Échec de l’installation NSIS ($($setup.ExitCode))." }
+          $app = Start-Process -FilePath (Join-Path $root 'audioforge.exe') -PassThru -WindowStyle Hidden
+          try {
+            $app.WaitForExit(10000) | Out-Null
+            if ($app.HasExited) { throw "AudioForge a quitté au démarrage ($($app.ExitCode))." }
+            if ((Get-Item -LiteralPath $database).Length -le 0) { throw 'La base locale est vide.' }
+            "Installation et démarrage vérifiés. SHA-256 $digest" >> $env:GITHUB_STEP_SUMMARY
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
+          }

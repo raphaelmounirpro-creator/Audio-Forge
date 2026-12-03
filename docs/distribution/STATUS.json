@@ -2,7 +2,7 @@
   "version": "0.1.0",
   "reviewedForPublicBinaryDistribution": false,
   "blockers": [
-    "AudioForge : conditions de redistribution du runtime C MSVC lié statiquement à confirmer pour l’édition et la licence des outils de compilation effectivement utilisés. Revue humaine des notices npm/Cargo générées dans src-tauri/notices à finaliser."
+    "Confirmer les droits d’utilisation des outils de compilation et de redistribution du runtime C MSVC pour le binaire du build de publication."
   ],
   "resolvedByDesign": "Depuis le 16 novembre 2026, l’installateur ne redistribue plus yt-dlp, FFmpeg ni Deno : l’application les télécharge à la demande depuis leurs distributeurs officiels et vérifie leurs SHA-256. Les demandes de sources correspondantes ne sont plus nécessaires pour publier AudioForge.",
   "knownSourceReferences": {

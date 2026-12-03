@@ -10,13 +10,15 @@ AudioForge propose une interface française Windows pour analyser des liens de m
 
 ## Licences et sources
 
-**L'installateur ne redistribue plus yt-dlp, FFmpeg ni Deno.** Au premier usage, et seulement après un clic de l'utilisateur, l'application les télécharge depuis leurs distributeurs officiels, puis vérifie leurs SHA-256. `npm run release:check` refuse toute configuration Tauri qui embarquerait de nouveau un programme tiers. Les demandes de sources correspondantes préparées dans [SOURCE-REQUESTS.md](SOURCE-REQUESTS.md) ne sont donc plus nécessaires pour publier AudioForge.
+AudioForge récupère yt-dlp, FFmpeg et Deno depuis leurs distributeurs officiels, à la première analyse de liens ou lors d’une préparation manuelle. L’application vérifie leurs SHA-256 avant de reprendre l’analyse. `npm run release:check` vérifie que l’installateur distribue uniquement AudioForge et ses ressources autorisées. Les demandes préparées dans [SOURCE-REQUESTS.md](SOURCE-REQUESTS.md) concernent la redistribution directe des programmes tiers.
 
 Les licences des bibliothèques compilées dans AudioForge sont générées par `npm run notices:deps` dans `src-tauri/notices/`, puis installées avec l'application. Les textes absents des paquets amont sont verrouillés par URL immuable et SHA-256. Voir [THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md).
 
 Les points restants sont dans [STATUS.json](STATUS.json).
 
 ## Avant publication
+
+Voir [l’audit du parcours depuis GitHub jusqu’au premier téléchargement](AUDIT-INSTALLATION.md).
 
 1. Résoudre les points de STATUS.json : conditions du runtime C MSVC lié statiquement et revue humaine des notices générées.
 2. Vérifier que le paquet destiné à la release correspond à l’empreinte du paquet installé et testé dans Sandbox. Le [rapport de validation](VALIDATION.md#validation-du-paquet-actuel--18-novembre-2026) consigne le téléchargement des composants et la conversion réussis dans l’application.
