@@ -102,13 +102,38 @@ export function validateUrl(input: string): string | null {
         "youtube.com",
         "youtu.be",
         "vimeo.com",
+        "soundcloud.com",
         "wikimedia.org",
         "archive.org",
       ].some((d) => u.hostname === d || u.hostname.endsWith("." + d))
     )
-      return "Source compatible attendue : YouTube, Vimeo, Wikimedia ou Archive.org.";
+      return "Source compatible attendue : YouTube, Vimeo, SoundCloud, Wikimedia ou Archive.org.";
     return null;
   } catch {
     return "Ce lien ne semble pas valide. Collez son adresse HTTPS complète.";
   }
+}
+
+export function isCatalogLink(input: string): boolean {
+  try {
+    const url = new URL(input);
+    return url.protocol === "https:" &&
+      !url.username && !url.password && !url.hash && !url.port &&
+      ["open.spotify.com", "www.deezer.com", "deezer.com"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * "Artiste - Titre" when the video title has exactly one spaced dash
+ * separating two non-empty parts; otherwise nothing is guessed.
+ */
+export function splitArtistTitle(
+  title: string,
+): { artist: string; title: string } | null {
+  const parts = title.split(/\s[-–—]\s/);
+  if (parts.length !== 2) return null;
+  const [artist, rest] = parts.map((part) => part.trim());
+  return artist && rest ? { artist, title: rest } : null;
 }

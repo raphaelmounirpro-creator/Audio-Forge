@@ -126,6 +126,7 @@ mod tests {
                 bitrate: 192,
                 destination: dir.path().display().to_string(),
                 metadata: true,
+                tags: None,
             },
             status: Status::Downloading,
             progress: 20.0,
@@ -138,6 +139,7 @@ mod tests {
             details: Default::default(),
             local_source: None,
             error_code: None,
+            warning: None,
         };
         {
             let store = Storage::open(&path).unwrap();

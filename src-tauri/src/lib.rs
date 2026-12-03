@@ -1,7 +1,16 @@
+pub mod catalog;
 pub mod domain;
 pub mod engine;
 pub mod error;
+#[cfg(windows)]
+mod extractors;
 pub mod install;
+pub mod mp3_tags;
+pub mod music_match;
+mod native_media;
+#[cfg(windows)]
+mod net;
+mod playlist;
 pub mod process;
 pub mod proxy;
 pub mod queue;
@@ -9,6 +18,8 @@ pub mod recycle;
 pub mod security;
 pub mod storage;
 pub mod tools;
+#[cfg(all(windows, feature = "desktop"))]
+mod updater;
 
 #[cfg(feature = "desktop")]
 mod desktop {
@@ -28,10 +39,12 @@ mod desktop {
     /// At most one component installation; its sender allows cancellation.
     #[derive(Default)]
     struct Installer(Mutex<Option<watch::Sender<bool>>>);
-    struct InstallGuard<'a>(&'a Installer);
+    #[derive(Default)]
+    struct MusicResolution(Mutex<Option<watch::Sender<bool>>>);
+    struct InstallGuard<'a>(&'a Mutex<Option<watch::Sender<bool>>>);
     impl Drop for InstallGuard<'_> {
         fn drop(&mut self) {
-            if let Ok(mut slot) = self.0 .0.lock() {
+            if let Ok(mut slot) = self.0.lock() {
                 *slot = None;
             }
         }
@@ -59,7 +72,7 @@ mod desktop {
             *slot = Some(sender);
             receiver
         };
-        let _guard = InstallGuard(installer.inner());
+        let _guard = InstallGuard(&installer.inner().0);
         crate::install::install(
             &queue.tools,
             &crate::install::sources(),
@@ -115,6 +128,48 @@ mod desktop {
         Ok(media)
     }
     #[tauri::command]
+    async fn import_music_catalog(url: String) -> Result<crate::catalog::Catalog> {
+        let (_tx, mut cancel) = watch::channel(false);
+        crate::catalog::import(&url, &mut cancel).await
+    }
+    #[tauri::command]
+    async fn search_music(
+        queue: State<'_, AppQueue>,
+        query: String,
+    ) -> Result<Vec<PlaylistEntry>> {
+        let (_tx, mut cancel) = watch::channel(false);
+        crate::engine::search_music(&queue.tools, &query, &mut cancel).await
+    }
+    #[tauri::command]
+    async fn resolve_music_source(
+        queue: State<'_, AppQueue>,
+        resolution: State<'_, MusicResolution>,
+        track: crate::catalog::CatalogTrack,
+    ) -> Result<Option<Media>> {
+        let mut cancel = {
+            let mut slot = resolution.0.lock().map_err(AppError::internal)?;
+            if slot.is_some() {
+                return Err(AppError::new("RESOLUTION_RUNNING", "Une recherche de source audio est déjà en cours."));
+            }
+            let (sender, receiver) = watch::channel(false);
+            *slot = Some(sender);
+            receiver
+        };
+        let _guard = InstallGuard(&resolution.inner().0);
+        let source = crate::music_match::resolve(&queue.tools, &track, &mut cancel).await?;
+        if let Some(media) = &source {
+            queue.remember_analysis(media)?;
+        }
+        Ok(source)
+    }
+    #[tauri::command]
+    fn cancel_music_resolution(resolution: State<'_, MusicResolution>) -> Result<()> {
+        if let Some(sender) = resolution.0.lock().map_err(AppError::internal)?.as_ref() {
+            let _ = sender.send(true);
+        }
+        Ok(())
+    }
+    #[tauri::command]
     fn enqueue_download(
         queue: State<'_, AppQueue>,
         request: DownloadRequest,
@@ -122,6 +177,41 @@ mod desktop {
         details: Option<MediaDetails>,
     ) -> Result<Task> {
         queue.enqueue_media(request, allow_existing, details.unwrap_or_default())
+    }
+    /// Preview of a video thumbnail, fetched only when the user asks for it.
+    #[tauri::command]
+    async fn fetch_thumbnail(url: String) -> Result<String> {
+        let (_tx, mut cancel) = watch::channel(false);
+        let bytes = crate::mp3_tags::fetch_thumbnail(&url, &mut cancel).await?;
+        crate::mp3_tags::data_url(&bytes)
+    }
+    #[derive(serde::Serialize)]
+    struct LocalCover {
+        path: String,
+        preview: String,
+    }
+    #[tauri::command]
+    async fn choose_cover_image(app: tauri::AppHandle) -> Result<Option<LocalCover>> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let selection = app
+                .dialog()
+                .file()
+                .set_title("Choisir une image de pochette")
+                .add_filter("Images JPEG, PNG ou WebP", crate::domain::COVER_EXTENSIONS)
+                .blocking_pick_file();
+            selection
+                .map(|path| {
+                    let path = path.into_path().map_err(AppError::internal)?;
+                    let (path, bytes) = crate::mp3_tags::read_local(&path)?;
+                    Ok(LocalCover {
+                        path: path.display().to_string(),
+                        preview: crate::mp3_tags::data_url(&bytes)?,
+                    })
+                })
+                .transpose()
+        })
+        .await
+        .map_err(AppError::internal)?
     }
     #[tauri::command]
     fn get_profiles(queue: State<'_, AppQueue>) -> Result<Vec<Profile>> {
@@ -166,7 +256,7 @@ mod desktop {
                 .dialog()
                 .file()
                 .set_title("Importer une liste de liens")
-                .add_filter("Liste de liens TXT", &["txt"])
+                .add_filter("Listes de liens TXT, M3U et M3U8", &["txt", "m3u", "m3u8"])
                 .blocking_pick_file();
             selection
                 .map(|path| {
@@ -174,6 +264,32 @@ mod desktop {
                     crate::security::read_link_list(&path)
                 })
                 .transpose()
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+    #[tauri::command]
+    async fn export_playlist(
+        app: tauri::AppHandle,
+        queue: State<'_, AppQueue>,
+        ids: Vec<String>,
+    ) -> Result<bool> {
+        let queue = queue.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let selection = app
+                .dialog()
+                .file()
+                .set_title("Enregistrer la playlist")
+                .set_file_name("Playlist AudioForge.m3u8")
+                .add_filter("Playlist M3U8", &["m3u8"])
+                .blocking_save_file();
+            let Some(selection) = selection else {
+                return Ok(false);
+            };
+            let path = selection.into_path().map_err(AppError::internal)?;
+            let tracks = queue.playlist_tracks(&ids)?;
+            crate::playlist::write(&path, &tracks)?;
+            Ok(true)
         })
         .await
         .map_err(AppError::internal)?
@@ -250,8 +366,10 @@ mod desktop {
         Ok(())
     }
     pub fn run() {
-        tauri::Builder::default()
-            .plugin(tauri_plugin_dialog::init())
+        let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+        #[cfg(windows)]
+        let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        builder
             .setup(|app| {
                 let data = app.path().app_local_data_dir()?;
                 std::fs::create_dir_all(&data)?;
@@ -292,10 +410,17 @@ mod desktop {
                 queue.start();
                 app.manage(queue);
                 app.manage(Installer::default());
+                app.manage(MusicResolution::default());
+                #[cfg(windows)]
+                app.manage(crate::updater::UpdateInstallation::default());
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![
                 get_tasks,
+                #[cfg(windows)]
+                crate::updater::check_app_update,
+                #[cfg(windows)]
+                crate::updater::install_app_update,
                 get_settings,
                 save_settings,
                 get_tools,
@@ -303,12 +428,19 @@ mod desktop {
                 install_tools,
                 cancel_tools_install,
                 analyze_media,
+                import_music_catalog,
+                search_music,
+                resolve_music_source,
+                cancel_music_resolution,
                 enqueue_download,
+                fetch_thumbnail,
+                choose_cover_image,
                 get_profiles,
                 save_profile,
                 remove_profile,
                 choose_local_media,
                 import_link_list,
+                export_playlist,
                 get_file_sizes,
                 find_existing,
                 find_duplicates,

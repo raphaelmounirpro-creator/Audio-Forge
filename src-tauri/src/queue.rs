@@ -5,6 +5,7 @@ use crate::{
     },
     engine,
     error::{AppError, Result},
+    mp3_tags,
     process::cancelled,
     security,
     storage::Storage,
@@ -63,6 +64,17 @@ impl Queue {
     pub fn tasks(&self) -> Result<Vec<Task>> {
         Ok(self.tasks.lock().map_err(AppError::internal)?.clone())
     }
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn when_idle<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        let tasks = self.tasks.lock().map_err(AppError::internal)?;
+        if tasks.iter().any(|task| !task.status.terminal()) {
+            return Err(AppError::new(
+                "APP_UPDATE_QUEUE_BUSY",
+                "Attendez la fin des téléchargements ou des conversions avant la mise à jour.",
+            ));
+        }
+        action()
+    }
     pub fn settings(&self) -> Result<Settings> {
         Ok(self.settings.lock().map_err(AppError::internal)?.clone())
     }
@@ -106,6 +118,10 @@ impl Queue {
     ) -> Result<Task> {
         request.validate()?;
         request.url = security::validate_url(&request.url)?.to_string();
+        request.tags = request.tags.map(|tags| tags.checked()).transpose()?;
+        if let Some(tags) = &request.tags {
+            request.title = tags.title.clone();
+        }
         self.enqueue_task(request, allow_existing, details, None)
     }
 
@@ -192,6 +208,7 @@ impl Queue {
             details: checked_details(details),
             local_source,
             error_code: None,
+            warning: None,
         };
         self.storage.save_task(&task)?;
         tasks.push(task.clone());
@@ -262,6 +279,7 @@ impl Queue {
         next.progress = 0.0;
         next.error = None;
         next.error_code = None;
+        next.warning = None;
         next.path = None;
         self.storage.save_task(&next)?;
         *task = next;
@@ -439,9 +457,37 @@ impl Queue {
     pub fn path(&self, id: &str) -> Result<PathBuf> {
         let tasks = self.tasks.lock().map_err(AppError::internal)?;
         let task = tasks.iter().find(|t| t.id == id).ok_or_else(missing)?;
-        let path = Path::new(task.path.as_deref().ok_or_else(missing)?);
-        let root = security::destination(&task.request.destination)?;
-        security::safe_child(&root, path)
+        existing_file(task).ok_or_else(missing_output)
+    }
+    pub(crate) fn playlist_tracks(&self, ids: &[String]) -> Result<Vec<crate::playlist::Track>> {
+        if ids.is_empty() || ids.len() > crate::playlist::MAX_EXPORT_TRACKS {
+            return Err(AppError::new(
+                "INVALID_SETTINGS",
+                "Sélectionnez entre 1 et 5 000 fichiers.",
+            ));
+        }
+        let tasks = self.tasks()?;
+        let by_id: HashMap<_, _> = tasks
+            .iter()
+            .filter(|task| task.status == Status::Completed)
+            .map(|task| (task.id.as_str(), task))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        ids.iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .map(|id| {
+                let task = by_id.get(id.as_str()).ok_or_else(missing)?;
+                Ok(crate::playlist::Track {
+                    path: verified_output(task)?,
+                    title: task
+                        .request
+                        .tags
+                        .as_ref()
+                        .map_or_else(|| task.request.title.clone(), |tags| tags.title.clone()),
+                    duration: task.details.duration,
+                })
+            })
+            .collect()
     }
     fn update(&self, id: &str, change: impl FnOnce(&mut Task)) -> Result<()> {
         let mut tasks = self.tasks.lock().map_err(AppError::internal)?;
@@ -541,7 +587,6 @@ impl Queue {
     }
     async fn execute(&self, task: &Task, cancel: &mut watch::Receiver<bool>) -> Result<()> {
         let root = checked_destination(&task.request.destination)?;
-        self.tools.verified("ffprobe")?;
         let work = root.join(format!(".audioforge-{}", task.id));
         clean_work(&root, &task.id)?;
         std::fs::create_dir(&work)?;
@@ -586,6 +631,14 @@ impl Queue {
                     t.eta = None;
                 })?;
                 engine::convert(&self.tools, &downloaded, &task.request, &work, cancel).await?
+            };
+            let converted = match &task.request.tags {
+                Some(tags) if task.request.format == "mp3" => {
+                    let (tagged, warning) = mp3_tags::apply(&self.tools, &converted, tags, &work, cancel).await?;
+                    self.update(&task.id, |t| t.warning = warning)?;
+                    tagged
+                }
+                _ => converted,
             };
             let info = engine::validate_output(&self.tools, &converted, &task.request, cancel).await?;
             if *cancel.borrow() { return Err(cancelled()); }
@@ -721,7 +774,7 @@ fn published_output(task: &Task) -> bool {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
     };
-    ["converted", "source"].iter().any(|stem| {
+    ["converted", "source", "tagged"].iter().any(|stem| {
         let staged = work.join(format!("{stem}.{ext}"));
         security::safe_child(&work, &staged).is_ok_and(|canonical| canonical == staged)
             && same_file::is_same_file(&staged, &path).unwrap_or(false)
@@ -738,6 +791,21 @@ fn existing_file(task: &Task) -> Option<PathBuf> {
     let root = security::destination(&task.request.destination).ok()?;
     let path = security::safe_child(&root, Path::new(task.path.as_deref()?)).ok()?;
     path.is_file().then_some(path)
+}
+
+fn verified_output(task: &Task) -> Result<PathBuf> {
+    let path = task.path.as_deref().ok_or_else(missing_output)?;
+    let path = security::local_file(Path::new(path), security::MEDIA_EXTENSIONS)
+        .map_err(|_| missing_output())?;
+    let root = security::destination(&task.request.destination).map_err(|_| missing_output())?;
+    security::safe_child(&root, &path).map_err(|_| missing_output())
+}
+
+fn missing_output() -> AppError {
+    AppError::new(
+        "FILE_MISSING",
+        "Le fichier est introuvable ou inaccessible.",
+    )
 }
 
 fn youtube_key(source: &str) -> Option<String> {
@@ -815,6 +883,36 @@ fn duplicate_ids(tasks: &[Task]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn playlist_resolves_completed_files_in_requested_order_and_rechecks_disk() {
+        let fixture = fixture(&[
+            (
+                "one",
+                "https://vimeo.com/1",
+                "mp3",
+                Status::Completed,
+                true,
+                1,
+            ),
+            (
+                "two",
+                "https://vimeo.com/2",
+                "flac",
+                Status::Completed,
+                true,
+                2,
+            ),
+        ]);
+        let ids = ["two".into(), "one".into(), "two".into()];
+        let tracks = fixture.queue.playlist_tracks(&ids).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].path, fixture.root.join("Titre [two].flac"));
+        assert_eq!(tracks[1].path, fixture.root.join("Titre [one].mp3"));
+        std::fs::remove_file(&tracks[1].path).unwrap();
+        assert!(fixture.queue.playlist_tracks(&ids).is_err());
+        assert!(fixture.queue.playlist_tracks(&["unknown".into()]).is_err());
+    }
+
     struct Fixture {
         _dir: tempfile::TempDir,
         root: PathBuf,
@@ -830,6 +928,7 @@ mod tests {
             bitrate: 192,
             destination: root.display().to_string(),
             metadata: true,
+            tags: None,
         }
     }
     /// `(id, url, format, status, file on disk, created_at)`; completed
@@ -860,6 +959,7 @@ mod tests {
                     details: Default::default(),
                     local_source: None,
                     error_code: None,
+                    warning: None,
                 })
                 .unwrap();
         }

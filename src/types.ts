@@ -7,7 +7,7 @@ export type Status =
   | "failed"
   | "cancelled"
   | "interrupted";
-export type Page = "home" | "downloads" | "history" | "settings" | "about";
+export type Page = "home" | "downloads" | "library" | "history" | "settings" | "about";
 export interface Settings {
   destination: string;
   audioFormat: string;
@@ -25,8 +25,17 @@ export interface DownloadRequest {
   bitrate: number;
   destination: string;
   metadata: boolean;
+  /** ID3 tags of an MP3 export, checked again by the engine. */
+  tags?: TrackTags | null;
 }
-export type OutputOptions = Omit<DownloadRequest, "url" | "title">;
+export type Cover =
+  { kind: "thumbnail"; url: string } | { kind: "local"; path: string };
+export interface TrackTags {
+  title: string;
+  artist?: string | null;
+  cover?: Cover | null;
+}
+export type OutputOptions = Omit<DownloadRequest, "url" | "title" | "tags">;
 export interface Profile {
   name: string;
   output: OutputOptions;
@@ -49,6 +58,8 @@ export interface Task {
   details?: MediaDetails;
   localSource?: string | null;
   errorCode?: string | null;
+  /** Non-blocking problem of the last attempt, such as a missing cover. */
+  warning?: string | null;
 }
 /** Completed download of an analysed link whose file is still on disk. */
 export interface ExistingFile {
@@ -82,11 +93,31 @@ export interface Media {
   title: string;
   creator: string | null;
   duration: number | null;
+  music?: MusicInfo;
   formats: MediaFormat[];
   entries: PlaylistEntry[];
   isPlaylist: boolean;
   mediaKey?: string | null;
   nextStart?: number | null;
+}
+export interface CatalogTrack {
+  title: string;
+  artist: string | null;
+  duration: number | null;
+  url: string;
+}
+export interface MusicCatalog {
+  title: string;
+  url: string;
+  tracks: CatalogTrack[];
+  partial: boolean;
+}
+/** Credits from the source; the channel may be a broadcaster. */
+export interface MusicInfo {
+  track?: string | null;
+  artist?: string | null;
+  channel?: string | null;
+  thumbnail?: string | null;
 }
 export interface ToolInfo {
   name: string;

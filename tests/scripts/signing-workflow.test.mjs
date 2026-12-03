@@ -13,11 +13,14 @@ test("la signature ne démarre que manuellement et reste désactivée par défau
     "push",
     "workflow_dispatch",
   ]);
-  assert.deepEqual(workflow.on.push.branches, ["main"]);
+  assert.deepEqual(workflow.on.push.branches, ["main", "feat/sans-binaires-externes"]);
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, false);
   assert.deepEqual(workflow.permissions, { contents: "read", actions: "read" });
   assert.equal(workflow.jobs.windows["runs-on"], "windows-2025");
-  assert.match(workflow.jobs.windows.if, /refs\/heads\/main/);
+  assert.equal(
+    workflow.jobs.windows.if,
+    "github.repository == 'raphaelmounirpro-creator/Audio-Forge' && (github.ref == 'refs/heads/main' || github.event_name == 'push')",
+  );
   for (const step of workflow.jobs.windows.steps.filter((step) => step.uses))
     assert.match(step.uses, /@[a-f0-9]{40}$/);
   for (const step of workflow.jobs.windows.steps.filter((step) =>

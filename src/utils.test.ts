@@ -5,6 +5,7 @@ import {
   duration,
   formatLabel,
   outputKey,
+  splitArtistTitle,
   splitUrls,
   validateUrl,
 } from "./utils";
@@ -57,6 +58,16 @@ describe("liens et affichage", () => {
   ])("rejette %s", (url) => expect(validateUrl(url)).not.toBeNull());
   it("accepte les domaines compatibles exacts", () =>
     expect(validateUrl("https://www.youtube.com/watch?v=abc")).toBeNull());
+  it("sépare seulement un titre clairement « Artiste - Titre »", () => {
+    expect(splitArtistTitle("Daft Punk - One More Time")).toEqual({
+      artist: "Daft Punk",
+      title: "One More Time",
+    });
+    expect(splitArtistTitle("Stromae – Papaoutai")?.artist).toBe("Stromae");
+    expect(splitArtistTitle("BOSS")).toBeNull();
+    expect(splitArtistTitle("A - B - C")).toBeNull();
+    expect(splitArtistTitle("Jean-Pierre")).toBeNull();
+  });
   it("gère les durées inconnues et longues", () => {
     expect(duration(null)).toBe("Durée inconnue");
     expect(duration(3661)).toBe("1 h 1 min");

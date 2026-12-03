@@ -86,9 +86,116 @@ pub struct DownloadRequest {
     pub bitrate: u16,
     pub destination: String,
     pub metadata: bool,
+    /// ID3 tags chosen before queueing an MP3, kept for retries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<TrackTags>,
 }
+
+/// Hosts that serve YouTube and SoundCloud artwork.
+pub const THUMBNAIL_HOSTS: &[&str] = &["ytimg.com", "ggpht.com", "sndcdn.com"];
+pub const COVER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+const TAG_LIMIT: usize = 500;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackTags {
+    pub title: String,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub cover: Option<Cover>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Cover {
+    /// Video thumbnail, downloaded again for each attempt.
+    Thumbnail { url: String },
+    /// Image chosen by the user through the native dialog.
+    Local { path: String },
+}
+
+fn tag_text(value: &str) -> Option<String> {
+    let text: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.chars().take(TAG_LIMIT).collect())
+}
+
+/// HTTPS thumbnail on an authorized image host, without credentials or port.
+pub fn thumbnail_url(input: &str) -> Result<url::Url> {
+    let url = (input.len() <= 4096)
+        .then(|| url::Url::parse(input).ok())
+        .flatten()
+        .filter(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or_else(|| {
+            AppError::new("INVALID_URL", "L’adresse de la miniature n’est pas valide.")
+        })?;
+    let host = url.host_str().unwrap_or_default();
+    if url.port().is_some()
+        || !THUMBNAIL_HOSTS
+            .iter()
+            .any(|base| crate::security::domain_matches(host, base))
+    {
+        return Err(AppError::new(
+            "UNSUPPORTED_URL",
+            "Cette miniature ne provient pas d’un hôte d’images autorisé.",
+        ));
+    }
+    Ok(url)
+}
+
+impl TrackTags {
+    /// Normalized tags; an empty artist is left out of TPE1.
+    pub fn checked(&self) -> Result<Self> {
+        if self.title.chars().count() > TAG_LIMIT
+            || self
+                .artist
+                .as_ref()
+                .is_some_and(|a| a.chars().count() > TAG_LIMIT)
+        {
+            return Err(AppError::new(
+                "INVALID_SETTINGS",
+                "Le titre ou l’artiste est trop long (500 caractères au plus).",
+            ));
+        }
+        let title = tag_text(&self.title).ok_or_else(|| {
+            AppError::new("INVALID_SETTINGS", "Indiquez un titre pour le fichier MP3.")
+        })?;
+        let cover = match &self.cover {
+            None => None,
+            Some(Cover::Thumbnail { url }) => Some(Cover::Thumbnail {
+                url: thumbnail_url(url)?.to_string(),
+            }),
+            Some(Cover::Local { path }) => Some(Cover::Local {
+                path: crate::security::local_file(std::path::Path::new(path), COVER_EXTENSIONS)?
+                    .display()
+                    .to_string(),
+            }),
+        };
+        Ok(Self {
+            title,
+            artist: self.artist.as_deref().and_then(tag_text),
+            cover,
+        })
+    }
+}
+
 impl DownloadRequest {
     pub fn validate(&self) -> Result<()> {
+        if self.tags.is_some() && (self.kind != "audio" || self.format != "mp3") {
+            return Err(AppError::new(
+                "INVALID_SETTINGS",
+                "Le titre, l’artiste et la pochette ne s’appliquent qu’à l’export MP3.",
+            ));
+        }
         let valid_format = match self.kind.as_str() {
             "audio" => {
                 ["original", "mp3", "m4a", "opus", "flac", "wav"].contains(&self.format.as_str())
@@ -152,6 +259,7 @@ impl OutputOptions {
             bitrate: self.bitrate,
             destination: self.destination,
             metadata: self.metadata,
+            tags: None,
         }
     }
 }
@@ -222,6 +330,9 @@ pub struct Task {
     pub local_source: Option<String>,
     #[serde(default)]
     pub error_code: Option<String>,
+    /// Non-blocking problem of the last attempt, such as a missing cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,11 +342,27 @@ pub struct Media {
     pub title: String,
     pub creator: Option<String>,
     pub duration: Option<f64>,
+    /// Music credits and thumbnail, when the source provides them.
+    #[serde(default)]
+    pub music: MusicInfo,
     pub formats: Vec<MediaFormat>,
     pub entries: Vec<PlaylistEntry>,
     pub is_playlist: bool,
     pub media_key: Option<String>,
     pub next_start: Option<u32>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MusicInfo {
+    /// Track title credited by the source.
+    pub track: Option<String>,
+    /// Music artist credited by the source, never the channel name.
+    pub artist: Option<String>,
+    /// Channel or uploader, which may be a broadcaster.
+    pub channel: Option<String>,
+    pub thumbnail: Option<String>,
+    pub verified_channel: bool,
+    pub audio_bitrate: Option<f64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -305,6 +432,7 @@ mod tests {
             bitrate: 192,
             destination: "C:/A".into(),
             metadata: true,
+            tags: None,
         };
         let other_folder = DownloadRequest {
             quality: 720,
@@ -335,5 +463,48 @@ mod tests {
             quality: 1080,
             ..video.clone()
         }));
+    }
+    #[test]
+    fn tags_only_for_mp3_and_trimmed() {
+        let tags = TrackTags {
+            title: "  BOSS\n".into(),
+            artist: Some("   ".into()),
+            cover: None,
+        };
+        let checked = tags.checked().unwrap();
+        assert_eq!(checked.title, "BOSS");
+        assert_eq!(checked.artist, None);
+        assert!(TrackTags {
+            title: " ".into(),
+            ..tags.clone()
+        }
+        .checked()
+        .is_err());
+        let wav = DownloadRequest {
+            url: "https://youtu.be/x".into(),
+            title: "BOSS".into(),
+            kind: "audio".into(),
+            format: "wav".into(),
+            quality: 0,
+            bitrate: 192,
+            destination: "C:/A".into(),
+            metadata: true,
+            tags: Some(tags),
+        };
+        assert!(wav.validate().is_err());
+        assert!(DownloadRequest {
+            format: "mp3".into(),
+            ..wav
+        }
+        .validate()
+        .is_ok());
+    }
+    #[test]
+    fn thumbnails_only_from_image_hosts() {
+        assert!(thumbnail_url("https://i.ytimg.com/vi/abc/maxresdefault.jpg").is_ok());
+        assert!(thumbnail_url("https://yt3.ggpht.com/a.jpg").is_ok());
+        assert!(thumbnail_url("https://evil.example/a.jpg").is_err());
+        assert!(thumbnail_url("https://i.ytimg.com:8443/a.jpg").is_err());
+        assert!(thumbnail_url("http://i.ytimg.com/a.jpg").is_err());
     }
 }
