@@ -1,5 +1,23 @@
 [
   {
+    "package": "lofty",
+    "version": "0.22.4",
+    "file": "LICENSE-MIT",
+    "type": "github",
+    "url": "https://raw.githubusercontent.com/Serial-ATA/lofty-rs/d9eb83ba614001973f9ba3663c9f3e10dd27a702/LICENSE-MIT",
+    "sha256": "0884e92e74c08412d08bb7cbd121e3c09cbf2ae357972440b06f81b3305b0176",
+    "reason": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+  },
+  {
+    "package": "lofty",
+    "version": "0.22.4",
+    "file": "LICENSE-APACHE",
+    "type": "github",
+    "url": "https://raw.githubusercontent.com/Serial-ATA/lofty-rs/d9eb83ba614001973f9ba3663c9f3e10dd27a702/LICENSE-APACHE",
+    "sha256": "33ee463a651c2dd0417e68e97d97c811c7bb19280c2116bff9906fe8d2718551",
+    "reason": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+  },
+  {
     "package": "alloc-stdlib",
     "version": "0.3.0",
     "file": "LICENSE",
@@ -16,6 +34,24 @@
     "url": "https://raw.githubusercontent.com/servo/rust-cssparser/4c49486494fb24dc01390e3baca9698ef1744c71/LICENSE",
     "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
     "reason": "texte MPL-2.0 de Servo (dépôt rust-cssparser, commit publié de cssparser 0.37.0) ; aucun texte dans le paquet selectors ni à la racine de servo/stylo"
+  },
+  {
+    "package": "ogg_pager",
+    "version": "0.7.2",
+    "file": "LICENSE-MIT",
+    "type": "github",
+    "url": "https://raw.githubusercontent.com/Serial-ATA/lofty-rs/76ff7093a1f6a98c60297de4695709d04c8c1f47/LICENSE-MIT",
+    "sha256": "0884e92e74c08412d08bb7cbd121e3c09cbf2ae357972440b06f81b3305b0176",
+    "reason": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+  },
+  {
+    "package": "ogg_pager",
+    "version": "0.7.2",
+    "file": "LICENSE-APACHE",
+    "type": "github",
+    "url": "https://raw.githubusercontent.com/Serial-ATA/lofty-rs/76ff7093a1f6a98c60297de4695709d04c8c1f47/LICENSE-APACHE",
+    "sha256": "33ee463a651c2dd0417e68e97d97c811c7bb19280c2116bff9906fe8d2718551",
+    "reason": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
   },
   {
     "package": "webview2-com",

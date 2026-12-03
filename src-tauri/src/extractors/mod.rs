@@ -59,6 +59,9 @@ pub(crate) struct Variant {
 impl Variant {
     pub fn format(&self) -> MediaFormat {
         MediaFormat {
+            audio_codec: None,
+            audio_bitrate: None,
+            file_size: self.size,
             id: self.id.clone(),
             ext: self.ext.into(),
             height: self.height,

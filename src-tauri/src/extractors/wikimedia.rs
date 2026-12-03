@@ -105,6 +105,9 @@ impl Extractor for Wikimedia {
                     duration: None,
                     music: Default::default(),
                     formats: vec![MediaFormat {
+                        audio_codec: None,
+                        audio_bitrate: None,
+                        file_size: None,
                         id: ext.into(),
                         ext: ext.into(),
                         height: None,

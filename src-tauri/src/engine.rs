@@ -196,12 +196,24 @@ fn parse_media_page(output: &str, source: &str, start: u32) -> Result<Media> {
                     if !["https", "http", "m3u8_native", "http_dash_segments"].contains(&protocol) {
                         return None;
                     }
+                    let audio_codec = f["acodec"].as_str().filter(|codec| !codec.is_empty() && *codec != "none");
+                    let video = f["vcodec"].as_str().is_some_and(|v| v != "none");
+                    let audio_bitrate = audio_codec.and_then(|_| {
+                        f["abr"].as_f64().filter(|rate| *rate > 0.0).or_else(|| {
+                            (f["vcodec"].as_str() == Some("none"))
+                                .then(|| f["tbr"].as_f64().filter(|rate| *rate > 0.0))
+                                .flatten()
+                        })
+                    });
                     Some(MediaFormat {
+                        audio_codec: audio_codec.map(str::to_owned),
+                        audio_bitrate,
+                        file_size: f["filesize"].as_u64().or_else(|| f["filesize_approx"].as_u64()),
                         id: f["format_id"].as_str()?.into(),
                         ext: f["ext"].as_str().unwrap_or("").into(),
                         height: f["height"].as_u64().map(|v| v as u32),
-                        audio: f["acodec"].as_str().is_some_and(|v| v != "none"),
-                        video: f["vcodec"].as_str().is_some_and(|v| v != "none"),
+                        audio: audio_codec.is_some(),
+                        video,
                     })
                 })
                 .collect()
@@ -718,5 +730,19 @@ mod tests {
         let media = parse_media(r#"{"id":"a","formats":[{"format_id":"1","protocol":"https","ext":"m4a","acodec":"aac","vcodec":"none"},{"format_id":"2","protocol":"rtmp"}]}"#, "https://vimeo.com/1").unwrap();
         assert_eq!(media.formats.len(), 1);
         assert!(media.formats[0].audio);
+    }
+
+    #[test]
+    fn audio_bitrate_belongs_to_the_reported_stream() {
+        let media = parse_media(r#"{"id":"a","formats":[
+            {"format_id":"1","protocol":"https","acodec":"opus","vcodec":"none","abr":126.4,"tbr":133,"filesize":1500},
+            {"format_id":"2","protocol":"https","acodec":"aac","vcodec":"none","tbr":132},
+            {"format_id":"3","protocol":"https","acodec":"aac","vcodec":"h264","tbr":2500}
+        ]}"#, "https://vimeo.com/1").unwrap();
+        assert_eq!(media.formats[0].audio_codec.as_deref(), Some("opus"));
+        assert_eq!(media.formats[0].audio_bitrate, Some(126.4));
+        assert_eq!(media.formats[0].file_size, Some(1500));
+        assert_eq!(media.formats[1].audio_bitrate, Some(132.0));
+        assert_eq!(media.formats[2].audio_bitrate, None);
     }
 }

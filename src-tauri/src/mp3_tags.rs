@@ -11,6 +11,7 @@ use crate::{
     tools::Tools,
 };
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -70,13 +71,14 @@ fn base64(bytes: &[u8]) -> String {
 /// Reads a local image chosen in the native dialog.
 pub fn read_local(path: &Path) -> Result<(PathBuf, Vec<u8>)> {
     let path = security::local_file(path, COVER_EXTENSIONS)?;
-    if std::fs::metadata(&path)?.len() > IMAGE_LIMIT as u64 {
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?.take((IMAGE_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > IMAGE_LIMIT {
         return Err(AppError::new(
             "INVALID_MEDIA",
             "L’image dépasse 10 Mio. Choisissez une image plus légère.",
         ));
     }
-    let bytes = std::fs::read(&path)?;
     image_type(&bytes).ok_or_else(unreadable)?;
     Ok((path, bytes))
 }

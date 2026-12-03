@@ -1,6 +1,6 @@
 [package]
 name = "audioforge"
-version = "0.1.7"
+version = "0.1.8"
 description = "Gestionnaire multimédia local et gratuit"
 license = "MIT"
 repository = "https://github.com/raphaelmounirpro-creator/Audio-Forge"
@@ -18,7 +18,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:tempfile", "dep:webview2-com"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:tempfile", "dep:webview2-com", "dep:lofty"]
 native-media-tests = []
 
 [build-dependencies]
@@ -39,10 +39,11 @@ sha2 = "0.10"
 same-file = "1"
 thiserror = "2"
 tauri-plugin-updater = { version = "2.14.1", optional = true }
+lofty = { version = "0.22.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Recycle Bin for duplicate files; already present through Tauri.
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 webview2-com = { version = "0.39", optional = true }
 
 [dev-dependencies]

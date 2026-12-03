@@ -8,6 +8,9 @@ import type {
   ExistingFile,
   Media,
   MediaDetails,
+  LibraryTagEdit,
+  LibraryTagPreview,
+  LocalCover,
   MusicCatalog,
   OutputOptions,
   PlaylistEntry,
@@ -45,6 +48,8 @@ export const native = {
   waitForQueueSpace: () => call<boolean>("wait_for_queue_space"),
   existingCatalogOutputs: (urls: string[], output: OutputOptions) =>
     call<string[]>("get_existing_catalog_outputs", { urls, output }),
+  destinationSpace: (destination: string) =>
+    call<number>("get_destination_space", { destination }),
   tasks: () => call<Task[]>("get_tasks"),
   settings: () => call<Settings>("get_settings"),
   tools: () => call<ToolInfo[]>("get_tools"),
@@ -71,7 +76,9 @@ export const native = {
   /** Thumbnail preview as a data: address, fetched only on request. */
   thumbnail: (url: string) => call<string>("fetch_thumbnail", { url }),
   chooseCover: () =>
-    call<{ path: string; preview: string } | null>("choose_cover_image"),
+    call<LocalCover | null>("choose_cover_image"),
+  previewLibraryTags: (id: string) => call<LibraryTagPreview>("preview_library_tags", { id }),
+  saveLibraryTags: (id: string, edit: LibraryTagEdit) => call<void>("save_library_tags", { id, edit }),
   profiles: () => call<Profile[]>("get_profiles"),
   saveProfile: (profile: Profile) =>
     call<Profile[]>("save_profile", { profile }),

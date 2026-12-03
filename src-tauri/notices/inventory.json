@@ -3,18 +3,18 @@
   "target": "x86_64-pc-windows-msvc",
   "inputs": {
     "LICENSE": "cfa6a5ef7ad6909290bc7a3b8adf95b1b984c7e751e5c04fec087de96826b8a3",
-    "package-lock.json": "e87a16810fbd25ca26c8deb4972821165d5634e27668f9ef0680e90ec258618d",
-    "src-tauri/Cargo.lock": "375c25b3b2692dcd27ee42d6032c88b9a1a32e1f8605d3f840be616d26a1f8ca",
-    "src-tauri/notices/supplements.lock.json": "6432d889c5ebb2dbf7550bb6ba5fde879cd5077671425c2690c1953b1c2f299d"
+    "package-lock.json": "39e81e9e7800e9ec38761befa595334853fd252e4284b706368e646a87a64c15",
+    "src-tauri/Cargo.lock": "235c5c969aa4762709bbca2b134f5328107e9393b29f0d21160b0540484645c5",
+    "src-tauri/notices/supplements.lock.json": "82a0783886976f376b3c219dbf7dc3f0b4d39ab1ca26fae5bb0ac433643c0828"
   },
   "notices": {
     "file": "THIRD_PARTY_NOTICES.txt",
-    "sha256": "2a5921e079035780f25533619628b6c5addc71587db6b6c159da899d085be2e8"
+    "sha256": "9c25261d1ff79e1ffbd76f99578be3fbdb464239dd9321d707d5267fe68329e1"
   },
   "counts": {
     "npm": 9,
-    "cargo": 233,
-    "supplements": 7
+    "cargo": 242,
+    "supplements": 11
   },
   "packages": [
     {
@@ -130,6 +130,26 @@
         {
           "name": "LICENSE.md",
           "sha256": "a22152baa1aef74402443008e767e7c689a524c0909d19b0431d97f5ab066a13"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "adler2",
+      "version": "2.0.1",
+      "license": "0BSD OR MIT OR Apache-2.0",
+      "files": [
+        {
+          "name": "LICENSE-0BSD",
+          "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -335,6 +355,26 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "42d3bf7e7d4d49d72c0555d14ed99c3ee7ce9ce3cbffbc38bbafe8c103f50969"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "byteorder",
+      "version": "1.5.0",
+      "license": "Unlicense OR MIT",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        },
+        {
+          "name": "UNLICENSE",
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
         }
       ]
     },
@@ -584,6 +624,18 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "data-encoding",
+      "version": "2.11.1",
+      "license": "MIT",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "b68ad1a3367b825447089e1f8d6829b97f47a89eb78d2f4ebaef4672f5606186"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
       "name": "deranged",
       "version": "0.5.9",
       "license": "MIT OR Apache-2.0",
@@ -819,6 +871,22 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "flate2",
+      "version": "1.1.11",
+      "license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
         }
       ]
     },
@@ -1628,6 +1696,24 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "lofty",
+      "version": "0.22.4",
+      "license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "0884e92e74c08412d08bb7cbd121e3c09cbf2ae357972440b06f81b3305b0176",
+          "origin": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "33ee463a651c2dd0417e68e97d97c811c7bb19280c2116bff9906fe8d2718551",
+          "origin": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
       "name": "log",
       "version": "0.4.35",
       "license": "MIT OR Apache-2.0",
@@ -1708,6 +1794,30 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "miniz_oxide",
+      "version": "0.9.1",
+      "license": "MIT OR Zlib OR Apache-2.0",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+        },
+        {
+          "name": "LICENSE-APACHE.md",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "name": "LICENSE-MIT.md",
+          "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+        },
+        {
+          "name": "LICENSE-ZLIB.md",
+          "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
       "name": "mio",
       "version": "1.2.5",
       "license": "MIT",
@@ -1779,6 +1889,24 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ogg_pager",
+      "version": "0.7.2",
+      "license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "0884e92e74c08412d08bb7cbd121e3c09cbf2ae357972440b06f81b3305b0176",
+          "origin": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "33ee463a651c2dd0417e68e97d97c811c7bb19280c2116bff9906fe8d2718551",
+          "origin": "texte de licence du dépôt amont au commit publié, absent du paquet crates.io"
         }
       ]
     },
@@ -2460,6 +2588,18 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "simd-adler32",
+      "version": "0.3.10",
+      "license": "MIT",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
         }
       ]
     },
@@ -3696,6 +3836,18 @@
         {
           "name": "LICENSE",
           "sha256": "58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "zlib-rs",
+      "version": "0.6.8",
+      "license": "Zlib",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
         }
       ]
     },

@@ -74,11 +74,32 @@ export interface Cleanup {
   failed: number;
 }
 export interface MediaFormat {
+  audioCodec?: string | null;
+  audioBitrate?: number | null;
+  fileSize?: number | null;
   id: string;
   ext: string;
   height: number | null;
   audio: boolean;
   video: boolean;
+}
+export interface LibraryTagPreview {
+  title: string | null;
+  artist: string | null;
+  cover: string | null;
+  hasCover: boolean;
+  revision: string;
+}
+export interface LocalCover {
+  path: string;
+  preview: string;
+  fingerprint: string;
+}
+export interface LibraryTagEdit {
+  revision: string;
+  title: string | null;
+  artist: string | null;
+  cover: Pick<LocalCover, "path" | "fingerprint"> | null;
 }
 export interface PlaylistEntry {
   id: string;

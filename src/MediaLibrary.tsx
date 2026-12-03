@@ -5,14 +5,17 @@ import {
   FolderOpen,
   LibraryBig,
   ListMusic,
+  Pencil,
   Play,
   Search,
 } from "lucide-react";
 import { desktop, errorMessage, native } from "./services/native";
+import { LibraryTagEditor } from "./LibraryTagEditor";
 import type { Task } from "./types";
 import { duration, formatLabel, plural } from "./utils";
 
 const selectionLimit = 5000;
+const editableAudio = /\.(mp3|flac|m4a|opus|ogg|wav)$/i;
 
 export function MediaLibrary({
   tasks,
@@ -25,6 +28,7 @@ export function MediaLibrary({
   const [kind, setKind] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
+  const [editing, setEditing] = useState<Task | null>(null);
   const tracks = tasks
     .filter((task) => task.status === "completed" && task.path)
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -70,6 +74,17 @@ export function MediaLibrary({
           votre lecteur Windows ou créez une playlist M3U8.
         </p>
       </header>
+      {editing && (
+        <LibraryTagEditor
+          id={editing.id}
+          fileTitle={credits(editing)[0]}
+          close={() => setEditing(null)}
+          saved={() => {
+            setEditing(null);
+            notify("Métadonnées enregistrées dans le fichier.", false);
+          }}
+        />
+      )}
       {tracks.length === 0 ? (
         <div className="empty">
           <div className="empty-symbol">
@@ -188,6 +203,18 @@ export function MediaLibrary({
                       </div>
                     </div>
                     <div className="task-actions">
+                      {task.request.kind === "audio" && editableAudio.test(task.path ?? "") && (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          disabled={!desktop}
+                          aria-label={`Modifier les métadonnées de ${title}`}
+                          title="Modifier le titre, l’artiste et la pochette"
+                          onClick={() => setEditing(task)}
+                        >
+                          <Pencil size={18} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-button"

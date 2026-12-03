@@ -369,6 +369,9 @@ pub struct MusicInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaFormat {
+    pub audio_codec: Option<String>,
+    pub audio_bitrate: Option<f64>,
+    pub file_size: Option<u64>,
     pub id: String,
     pub ext: String,
     pub height: Option<u32>,

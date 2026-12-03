@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => ({
   installUpdate: vi.fn(),
   waitForQueueSpace: vi.fn(),
   existingCatalogOutputs: vi.fn(),
+  destinationSpace: vi.fn(),
   tasks: vi.fn(),
   settings: vi.fn(),
   tools: vi.fn(),
@@ -125,11 +126,15 @@ const tool = (name: string, ready: boolean): ToolInfo => ({
 const setupPanel = () =>
   screen.findByRole("region", { name: "Installer les composants multimédias" });
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
   vi.resetAllMocks();
   mock.checkUpdate.mockResolvedValue(null);
   mock.installUpdate.mockResolvedValue(undefined);
   mock.waitForQueueSpace.mockResolvedValue(true);
   mock.existingCatalogOutputs.mockResolvedValue([]);
+  mock.destinationSpace.mockResolvedValue(100 * 1024 ** 3);
+  mock.cancelMusicResolution.mockResolvedValue(undefined);
   mock.tasks.mockResolvedValue([]);
   mock.settings.mockResolvedValue(settings);
   mock.tools.mockResolvedValue([]);
@@ -208,6 +213,7 @@ describe("parcours natifs avec IPC simulé", () => {
     await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), catalogUrl);
     await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
     await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    await user.click(await screen.findByRole("button", { name: "Lancer le téléchargement" }));
     await waitFor(() => expect(mock.enqueue).toHaveBeenCalledTimes(27));
     expect(mock.resolveMusic).toHaveBeenCalledTimes(27);
     expect(mock.enqueue).toHaveBeenNthCalledWith(27,
@@ -278,6 +284,7 @@ describe("parcours natifs avec IPC simulé", () => {
     expect(await screen.findByRole("option", { name: "Titre Spotify 168 · Artiste" })).toBeInTheDocument();
     expect(mock.importCatalog).toHaveBeenCalledTimes(69);
     await user.click(screen.getByRole("button", { name: "Télécharger la liste entière" }));
+    await user.click(await screen.findByRole("button", { name: "Lancer le téléchargement" }));
     expect(await screen.findByText("168 tâches ajoutées à la file.")).toBeVisible();
     expect(mock.enqueue).toHaveBeenCalledTimes(168);
   });
@@ -310,6 +317,10 @@ describe("parcours natifs avec IPC simulé", () => {
     await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
     await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
     await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    const review = await screen.findByRole("dialog", { name: "Espace disque avant le téléchargement" });
+    expect(review).toHaveTextContent(/3\s000/);
+    expect(mock.resolveMusic).not.toHaveBeenCalled();
+    await user.click(within(review).getByRole("button", { name: "Lancer le téléchargement" }));
     expect(await screen.findByText(/File pleine · En attente d’une place/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Téléchargements" }));
     expect(screen.getAllByText(/File pleine · En attente d’une place/).filter((node) => !node.closest("[hidden]"))).toHaveLength(1);
@@ -337,6 +348,7 @@ describe("parcours natifs avec IPC simulé", () => {
     await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
     await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
     await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    await user.click(await screen.findByRole("button", { name: "Lancer le téléchargement" }));
     expect(await screen.findByText("27 tâches ajoutées à la file. 73 fichiers existants ignorés.")).toBeVisible();
     expect(mock.resolveMusic).toHaveBeenCalledTimes(27);
     expect(mock.resolveMusic.mock.calls[0][0]).toEqual(tracks[73]);

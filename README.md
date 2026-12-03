@@ -30,9 +30,13 @@ L’aperçu public Spotify peut s’arrêter à 100 titres. AudioForge essaie al
 
 Quand les 500 places de la file sont occupées, la préparation d’une playlist attend une place, puis reprend automatiquement. Vous pouvez consulter les autres écrans ou arrêter la préparation. Gardez AudioForge ouvert jusqu’à la fin de la préparation pour traiter le lot complet.
 
+À partir de 20 éléments, AudioForge affiche le nombre de fichiers à ajouter, l’espace libre dans le dossier choisi et la taille estimée des fichiers de sortie avant de lancer le lot. La taille des données à télécharger dépend des informations communiquées par chaque source. Après analyse d’un lien individuel, le codec et le débit audio détectés sont affichés à côté du format de sortie.
+
 Après la préparation, ouvrez **Titres à vérifier** pour consulter chaque titre restant et sa raison. Vous pouvez relancer ces titres seuls ou rechercher une source manuellement pour l’un d’eux. AudioForge vérifie toujours la durée et les crédits avant d’accepter une source automatiquement.
 
 Dans **Bibliothèque**, retrouvez les téléchargements et conversions terminés, recherchez par titre, artiste ou playlist d’origine et ouvrez un fichier dans le lecteur associé sous Windows. L’écran utilise l’historique local d’AudioForge et n’indexe pas les dossiers du PC. Un fichier déplacé ou supprimé doit être remis à son emplacement pour être ouvert ou exporté.
+
+Cliquez sur le crayon pour modifier le titre, l’artiste ou la pochette d’un fichier MP3, FLAC, M4A, Opus, Ogg Vorbis ou WAV de 256 Mio maximum. Vérifiez l’aperçu puis cliquez sur **Enregistrer dans le fichier**. La retouche se fait localement, sans conversion audio. Utilisez une image JPEG ou PNG pour une pochette M4A.
 
 Cochez les fichiers dans l’ordre souhaité et choisissez **Exporter en M3U8**. La playlist UTF-8 peut être ouverte dans VLC ou dans un autre lecteur compatible. Elle référence les médias sur le disque sans les recopier. Les chemins relatifs sont utilisés pour les fichiers situés dans le dossier d’export ou ses sous-dossiers. Les autres chemins sont absolus. AudioForge préserve tout fichier de playlist existant.
 

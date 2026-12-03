@@ -28,6 +28,8 @@ pub struct Queue {
     active: Mutex<HashMap<String, watch::Sender<bool>>>,
     settings: Mutex<Settings>,
     media_keys: Mutex<HashMap<String, String>>,
+    #[cfg(feature = "desktop")]
+    tag_edit: Mutex<()>,
     pub tools: Tools,
     notify: Notify,
     space_available: Notify,
@@ -60,6 +62,8 @@ impl Queue {
             active: Mutex::new(HashMap::new()),
             settings: Mutex::new(settings),
             media_keys: Mutex::new(HashMap::new()),
+            #[cfg(feature = "desktop")]
+            tag_edit: Mutex::new(()),
             tools,
             notify: Notify::new(),
             space_available: Notify::new(),
@@ -515,6 +519,57 @@ impl Queue {
         let tasks = self.tasks.lock().map_err(AppError::internal)?;
         let task = tasks.iter().find(|t| t.id == id).ok_or_else(missing)?;
         existing_file(task).ok_or_else(missing_output)
+    }
+    #[cfg(feature = "desktop")]
+    fn tag_path(task: &Task) -> Result<PathBuf> {
+        if task.status != Status::Completed || task.request.kind != "audio" {
+            return Err(missing_output());
+        }
+        verified_output(task)
+    }
+
+    #[cfg(feature = "desktop")]
+    fn library_path(&self, id: &str) -> Result<PathBuf> {
+        let tasks = self.tasks.lock().map_err(AppError::internal)?;
+        Self::tag_path(tasks.iter().find(|task| task.id == id).ok_or_else(missing)?)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn preview_library_tags(&self, id: &str) -> Result<crate::library_tags::TagPreview> {
+        let _guard = self.tag_edit.lock().map_err(AppError::internal)?;
+        crate::library_tags::preview(&self.library_path(id)?)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn save_library_tags(&self, id: &str, mut edit: crate::library_tags::Edit) -> Result<()> {
+        let _guard = self.tag_edit.lock().map_err(AppError::internal)?;
+        let path = self.library_path(id)?;
+        let staged = crate::library_tags::stage(&path, &mut edit)?;
+        let mut tasks = self.tasks.lock().map_err(AppError::internal)?;
+        let task = tasks.iter_mut().find(|task| task.id == id).ok_or_else(missing)?;
+        if Self::tag_path(task)? != path {
+            return Err(missing_output());
+        }
+        staged.commit(&path, &edit.revision)?;
+        if let Some(title) = edit.title {
+            task.request.title = title.clone();
+            if let Some(tags) = &mut task.request.tags {
+                tags.title = title;
+            }
+        }
+        if let Some(artist) = edit.artist {
+            let artist = (!artist.is_empty()).then_some(artist);
+            task.details.creator.clone_from(&artist);
+            if let Some(tags) = &mut task.request.tags {
+                tags.artist = artist;
+            }
+        }
+        let stored = self.storage.save_task(task);
+        (self.emit)(task);
+        stored.map_err(|_| AppError::new(
+            "LIBRARY_INDEX",
+            "Le fichier a été modifié. La bibliothèque n’a pas pu enregistrer ses nouveaux crédits.",
+        ))
     }
     pub(crate) fn playlist_tracks(&self, ids: &[String]) -> Result<Vec<crate::playlist::Track>> {
         if ids.is_empty() || ids.len() > crate::playlist::MAX_EXPORT_TRACKS {

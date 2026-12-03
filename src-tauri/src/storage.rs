@@ -158,3 +158,21 @@ mod tests {
         assert!(store.tasks().unwrap().is_empty());
     }
 }
+#[cfg(windows)]
+pub(crate) fn available_bytes(path: &std::path::Path) -> crate::error::Result<u64> {
+    use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    // The path is NUL-terminated, and only the available-byte output is requested.
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut available, null_mut(), null_mut()) } == 0 {
+        return Err(crate::error::AppError::new("DISK_SPACE", "Impossible de mesurer l’espace libre dans ce dossier."));
+    }
+    Ok(available)
+}
+
+#[cfg(all(not(windows), feature = "desktop"))]
+pub(crate) fn available_bytes(_: &std::path::Path) -> crate::error::Result<u64> {
+    Err(crate::error::AppError::new("DISK_SPACE", "La mesure de l’espace libre est disponible sous Windows."))
+}

@@ -47,6 +47,7 @@ import type {
 } from "./types";
 import { desktop, errorMessage, native } from "./services/native";
 import { AppUpdate } from "./AppUpdate";
+import { BatchReview, SourceQuality, largeBatch, type BatchEstimate, type BatchMedia } from "./BatchReview";
 import { version } from "../package.json";
 import { MediaLibrary } from "./MediaLibrary";
 import { MusicCatalog } from "./MusicCatalog";
@@ -455,6 +456,7 @@ function Home({
   const [adding, setAdding] = useState(false);
   const [analysis, setAnalysis] = useState("");
   const [batchStatus, setBatchStatus] = useState("");
+  const [batchEstimate, setBatchEstimate] = useState<BatchEstimate | null>(null);
   const batch = useRef<AbortController | null>(null);
   const [inputError, setInputError] = useState("");
   /** MP3 tags of each analysed single media, by link. */
@@ -520,6 +522,7 @@ function Home({
     if (!entriesByKey.has(key)) entriesByKey.set(key, entry);
   }
   const uniqueEntries = [...entriesByKey.values()];
+  const singleMediaByUrl = new Map(media.filter((item) => !item.isPlaylist).map((item) => [item.url, item]));
   const resolutions = [
     ...new Set(
       media.flatMap((m) =>
@@ -793,14 +796,30 @@ function Home({
       } : null,
     }, false, details);
   }
+  async function reviewBatch(items: BatchMedia[], signal?: AbortSignal) {
+    if (signal?.aborted) return false;
+    if (items.length < largeBatch || items.every((item) => item.alreadyAvailable)) return true;
+    const available = await native.destinationSpace(outputOptions.destination);
+    if (signal?.aborted) return false;
+    return new Promise<boolean>((resolve) => {
+      function finish(proceed: boolean) {
+        signal?.removeEventListener("abort", cancel);
+        setBatchEstimate(null);
+        resolve(proceed);
+      }
+      const cancel = () => finish(false);
+      signal?.addEventListener("abort", cancel, { once: true });
+      setBatchEstimate({ items, output: outputOptions, available, finish });
+    });
+  }
   async function runBatch(
     totalLabel: string,
-    resolveItems: (signal: AbortSignal) => Promise<Array<{
+    resolveItems: (signal: AbortSignal) => Promise<Array<BatchMedia & {
       title: string;
-      alreadyAvailable?: boolean;
       prepare: () => Promise<{ source: Media; details: MediaDetails; track: Pick<CatalogTrack, "title" | "artist"> } | null>;
     }>>,
     onItem?: (index: number, message?: string) => void,
+    beforePreparing?: () => Promise<void>,
   ) {
     if (busy || adding || batch.current) return;
     if (!destination.trim()) {
@@ -818,6 +837,10 @@ function Home({
     const unmatched: string[] = [];
     try {
       const items = await resolveItems(controller.signal);
+      if (!await reviewBatch(items, controller.signal)) return;
+      if (!controller.signal.aborted && items.some((item) => !item.alreadyAvailable)) {
+        await beforePreparing?.();
+      }
       for (const [index, item] of items.entries()) {
         if (controller.signal.aborted) break;
         if (item.alreadyAvailable) {
@@ -878,16 +901,18 @@ function Home({
       }
     }
   }
-  async function downloadCatalog(catalog: Catalog, tracks: CatalogTrack[]) {
+  async function downloadCatalog(catalog: Catalog, requested: CatalogTrack[]) {
+    const tracks = [...new Map(requested.map((track) => [track.url, track])).values()];
     const outcomes = new Map<string, CatalogProblem | null>();
     await runBatch("Préparation du catalogue…", async (signal) => {
       const completed = new Set(await native.existingCatalogOutputs(tracks.map((track) => track.url), outputOptions));
-      if (prepare && !signal.aborted && tracks.some((track) => !completed.has(track.url))) await prepare();
       const playlist = catalog.tracks.length > 1 ? { id: catalog.url, title: catalog.title } : undefined;
       return tracks.map((track) => ({
         title: track.title,
+        duration: track.duration,
         alreadyAvailable: completed.has(track.url),
         async prepare() {
+          if (signal.aborted) return null;
           const source = await native.resolveMusic(track);
           return source ? {
             source,
@@ -899,7 +924,7 @@ function Home({
     }, (index, message) => {
       const track = tracks[index];
       if (track) outcomes.set(track.url, message ? { track, message } : null);
-    });
+    }, prepare);
     if (outcomes.size) setCatalogProblems((previous) => {
       const current = new Map((previous[catalog.url] ?? []).map((problem) => [problem.track.url, problem]));
       for (const [url, problem] of outcomes) {
@@ -922,9 +947,14 @@ function Home({
         next = page.nextStart;
       }
       const playlist = { id: list.url, title: list.title };
-      return [...new Map(entries.map((entry) => [selectedKey(entry), entry])).values()]
+      const unique = [...new Map(entries.map((entry) => [selectedKey(entry), entry])).values()];
+      const completed = signal.aborted ? [] : await native.existing(unique.map((entry) => entry.url));
+      const available = new Set(completed.filter((file) => outputKey(file.request) === output).map((file) => file.url));
+      return unique
         .map((entry) => ({
           title: entry.title,
+          duration: entry.duration,
+          alreadyAvailable: available.has(entry.url),
           async prepare() {
             const fallback = { ...list, url: entry.url, music: undefined };
             const item = tagsApply ? await native.analyze(entry.url).catch(() => fallback) : fallback;
@@ -966,6 +996,11 @@ function Home({
     setAdding(true);
     let count = 0;
     try {
+      if (!await reviewBatch(chosen.map((item) => ({
+        duration: item.duration,
+        source: singleMediaByUrl.get(item.url),
+        alreadyAvailable: choice === "skip" && existingUrls.has(item.url),
+      })))) return;
       for (const item of items) {
         const draft = tagsApply ? drafts[item.url] : undefined;
         const request: DownloadRequest = {
@@ -991,6 +1026,8 @@ function Home({
         }
       }
       if (count || skipped) await onEnqueued(count, skipped);
+    } catch (error) {
+      report(error);
     } finally {
       setAdding(false);
     }
@@ -1059,6 +1096,7 @@ function Home({
         )}
       </form>
       {batchStatus && <BatchProgress status={batchStatus} stop={stopBatch} />}
+      {batchEstimate && <BatchReview {...batchEstimate} />}
       {catalogs.map((catalog) => (
         <MusicCatalog
           key={catalog.url}
@@ -1337,6 +1375,9 @@ function Home({
                       {new URL(item.url).hostname} · {duration(item.duration)}
                     </small>
                     <ExistingNote copies={copiesOf(item.url)} output={output} />
+                    {singleMediaByUrl.has(item.url) && (
+                      <SourceQuality media={singleMediaByUrl.get(item.url)!} output={outputOptions} />
+                    )}
                   </span>
                 </label>
                 {tagsApply &&

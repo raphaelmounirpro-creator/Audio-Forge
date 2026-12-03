@@ -11,6 +11,8 @@ mod native_media;
 #[cfg(windows)]
 mod net;
 mod playlist;
+#[cfg(feature = "desktop")]
+mod library_tags;
 #[cfg(all(windows, feature = "desktop"))]
 mod spotify_web;
 pub mod process;
@@ -205,6 +207,13 @@ mod desktop {
         tokio::task::spawn_blocking(move || queue.existing_catalog_outputs(&urls, output))
             .await.map_err(AppError::internal)?
     }
+    #[tauri::command]
+    async fn get_destination_space(destination: String) -> Result<u64> {
+        tokio::task::spawn_blocking(move || {
+            let path = crate::security::destination(&destination)?;
+            crate::storage::available_bytes(&path)
+        }).await.map_err(AppError::internal)?
+    }
     /// Preview of a video thumbnail, fetched only when the user asks for it.
     #[tauri::command]
     async fn fetch_thumbnail(url: String) -> Result<String> {
@@ -216,6 +225,7 @@ mod desktop {
     struct LocalCover {
         path: String,
         preview: String,
+        fingerprint: String,
     }
     #[tauri::command]
     async fn choose_cover_image(app: tauri::AppHandle) -> Result<Option<LocalCover>> {
@@ -233,12 +243,25 @@ mod desktop {
                     Ok(LocalCover {
                         path: path.display().to_string(),
                         preview: crate::mp3_tags::data_url(&bytes)?,
+                        fingerprint: crate::library_tags::fingerprint(&bytes),
                     })
                 })
                 .transpose()
         })
         .await
         .map_err(AppError::internal)?
+    }
+    #[tauri::command]
+    async fn preview_library_tags(queue: State<'_, AppQueue>, id: String) -> Result<crate::library_tags::TagPreview> {
+        let queue = queue.inner().clone();
+        tokio::task::spawn_blocking(move || queue.preview_library_tags(&id))
+            .await.map_err(AppError::internal)?
+    }
+    #[tauri::command]
+    async fn save_library_tags(queue: State<'_, AppQueue>, id: String, edit: crate::library_tags::Edit) -> Result<()> {
+        let queue = queue.inner().clone();
+        tokio::task::spawn_blocking(move || queue.save_library_tags(&id, edit))
+            .await.map_err(AppError::internal)?
     }
     #[tauri::command]
     fn get_profiles(queue: State<'_, AppQueue>) -> Result<Vec<Profile>> {
@@ -468,8 +491,11 @@ mod desktop {
                 enqueue_download,
                 wait_for_queue_space,
                 get_existing_catalog_outputs,
+                get_destination_space,
                 fetch_thumbnail,
                 choose_cover_image,
+                preview_library_tags,
+                save_library_tags,
                 get_profiles,
                 save_profile,
                 remove_profile,
