@@ -134,6 +134,8 @@ fn matches_title(value: &str, title: &str, artist: &str) -> bool {
         " official audio",
         " audio officiel",
         " clip officiel",
+        " visualizer officiel",
+        " official visualizer",
         " lyrics",
         " lyric video",
         " cc by 4 0",
@@ -250,5 +252,16 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn matches_official_visualizers_with_the_right_artist_and_duration() {
+        let official = candidate("VALD - DIEU MERCI (Visualizer officiel)", "VALD", 260);
+        assert!(rank(&official, "dieu merci", "vald", Some(260.253), false).is_some());
+        assert!(rank(&official, "dieu merci", "vald", Some(183.0), false).is_none());
+        let cover = candidate("VALD - DIEU MERCI (Visualizer officiel)", "Autre artiste", 260);
+        assert!(rank(&cover, "dieu merci", "vald", Some(260.253), false).is_none());
+        let remix = candidate("VALD - DIEU MERCI (Remix) (Official Visualizer)", "VALD", 260);
+        assert!(rank(&remix, "dieu merci", "vald", Some(260.253), false).is_none());
     }
 }

@@ -98,7 +98,12 @@ const videoFormats = [
   ["original", "Original (MKV si fusion)"],
 ];
 
-type BatchResult = { unmatched: string[]; errors: number; cancelled: boolean };
+type BatchResult = {
+  unmatched: string[];
+  errors: number;
+  firstError?: string;
+  cancelled: boolean;
+};
 
 export function App() {
   const [page, setPage] = useState<Page>("home");
@@ -307,7 +312,9 @@ export function App() {
                     const omitted = batch?.unmatched.length
                       ? ` Sans source fiable (${batch.unmatched.length}) : ${batch.unmatched.slice(0, 4).join(", ")}${batch.unmatched.length > 4 ? "…" : "."}`
                       : "";
-                    const errors = batch?.errors ? ` ${plural(batch.errors, "échec", "échecs")} pendant la préparation.` : "";
+                    const errors = batch?.errors
+                      ? ` ${plural(batch.errors, "échec", "échecs")} pendant la préparation. ${batch.firstError ?? ""}`
+                      : "";
                     const cancelled = batch?.cancelled ? " Préparation arrêtée." : "";
                     const main = count
                       ? `${plural(count, "tâche ajoutée", "tâches ajoutées")} à la file.${ignored}`
@@ -744,6 +751,7 @@ function Home({
     let count = 0;
     let skipped = 0;
     let errors = 0;
+    let firstError: string | undefined;
     const unmatched: string[] = [];
     try {
       const items = await resolveItems(controller.signal);
@@ -766,10 +774,15 @@ function Home({
             skipped++;
           } else {
             errors++;
+            firstError ??= `${item.title} — ${errorMessage(error)}`;
           }
         }
       }
-      if (batch.current) await onEnqueued(count, skipped, { unmatched, errors, cancelled: controller.signal.aborted });
+      if (batch.current) {
+        await onEnqueued(count, skipped, {
+          unmatched, errors, firstError, cancelled: controller.signal.aborted,
+        });
+      }
     } catch (error) {
       if (!controller.signal.aborted) report(error);
     } finally {

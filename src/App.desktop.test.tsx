@@ -193,6 +193,24 @@ describe("parcours natifs avec IPC simulé", () => {
     );
     expect(await screen.findByText("27 tâches ajoutées à la file.")).toBeVisible();
   });
+  it("affiche la cause si une piste Spotify ne peut pas être préparée", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    mock.importCatalog.mockResolvedValue({
+      url, title: "Playlist", partial: false,
+      tracks: [{ url, title: "Titre", artist: "Artiste", duration: 200 }],
+    });
+    mock.resolveMusic.mockRejectedValueOnce(new Error("Le moteur multimédia est indisponible."));
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger le titre" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Titre — Le moteur multimédia est indisponible.",
+    );
+    expect(mock.enqueue).not.toHaveBeenCalled();
+  });
+
   it("charge automatiquement les pages restantes d’une playlist vidéo avant de la mettre en file", async () => {
     const user = userEvent.setup();
     const playlist = {
