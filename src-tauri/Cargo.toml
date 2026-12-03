@@ -1,6 +1,6 @@
 [package]
 name = "audioforge"
-version = "0.1.1"
+version = "0.1.2"
 description = "Gestionnaire multimédia local et gratuit"
 license = "MIT"
 repository = "https://github.com/raphaelmounirpro-creator/Audio-Forge"

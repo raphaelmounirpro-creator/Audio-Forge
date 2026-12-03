@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   UPDATE_ARGUMENTS,
   installDirectory,
@@ -80,4 +81,21 @@ test("compare le programme installé en ignorant seulement le type de paquet", (
 
 test("met à jour sans désinstaller ni poser de question, puis relance", () => {
   assert.deepEqual(UPDATE_ARGUMENTS, ["/P", "/UPDATE", "/R"]);
+});
+
+test("les sources, l’installateur et le dossier de distribution déclarent la même version", async () => {
+  const read = (file) => readFile(new URL(`../../${file}`, import.meta.url), "utf8");
+  const json = async (file) => JSON.parse(await read(file));
+  const { version } = await json("src-tauri/tauri.conf.json");
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal((await json("package.json")).version, version);
+  const npmLock = await json("package-lock.json");
+  assert.equal(npmLock.version, version);
+  assert.equal(npmLock.packages[""].version, version);
+  assert.equal((await json("docs/distribution/STATUS.json")).version, version);
+  const cargo = await read("src-tauri/Cargo.toml");
+  const cargoLock = await read("src-tauri/Cargo.lock");
+  const rustVersion = (file) => /name = "audioforge"\r?\nversion = "([^"]+)"/.exec(file)?.[1];
+  assert.equal(rustVersion(cargo), version);
+  assert.equal(rustVersion(cargoLock), version);
 });

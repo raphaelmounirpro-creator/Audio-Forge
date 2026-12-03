@@ -228,3 +228,4 @@ jobs:
           fi
           gh release create "$tag" "$installer" SHA256SUMS.txt \
             --draft --target "$GITHUB_SHA" --title "AudioForge $RELEASE_VERSION" --generate-notes
+          echo 'Avant publication stable, joindre le manifeste latest.json généré avec le trousseau Tauri selon docs/distribution/README.md.' >> "$GITHUB_STEP_SUMMARY"
