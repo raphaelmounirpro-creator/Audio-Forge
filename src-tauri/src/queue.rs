@@ -324,10 +324,16 @@ impl Queue {
             ));
         }
         let ids = ids.iter().collect::<std::collections::HashSet<_>>();
-        Ok(self
-            .tasks()?
-            .into_iter()
+        let completed: Vec<_> = self
+            .tasks
+            .lock()
+            .map_err(AppError::internal)?
+            .iter()
             .filter(|t| t.status == Status::Completed && ids.contains(&t.id))
+            .cloned()
+            .collect();
+        Ok(completed
+            .into_iter()
             .map(|t| {
                 let size = existing_file(&t)
                     .and_then(|p| std::fs::metadata(p).ok())
@@ -453,6 +459,25 @@ impl Queue {
         (self.emit)(task);
         Ok(())
     }
+    fn update_download_progress(
+        &self,
+        id: &str,
+        progress: f64,
+        speed: Option<f64>,
+        eta: Option<f64>,
+    ) -> Result<()> {
+        let mut tasks = self.tasks.lock().map_err(AppError::internal)?;
+        let task = tasks.iter_mut().find(|t| t.id == id).ok_or_else(missing)?;
+        if task.status == Status::Downloading {
+            // Progress is live telemetry. State transitions still persist the task.
+            task.progress = progress;
+            task.speed = speed;
+            task.eta = eta;
+            (self.emit)(task);
+        }
+        Ok(())
+    }
+
     pub fn start(self: &Arc<Self>) {
         let queue = self.clone();
         tokio::spawn(async move {
@@ -526,18 +551,40 @@ impl Queue {
                 self.update(&task.id, |t| t.status = Status::Processing)?;
                 engine::convert_local(&self.tools, &input, &task.request, &work, cancel).await?
             } else {
-            self.update(&task.id, |t| t.status=Status::Downloading)?;
-            let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
-            let downloaded = engine::download(&self.tools, &task.request, &work, cancel, |line| {
-                if last.elapsed() < std::time::Duration::from_millis(400) { return; }
-                if let Some(json) = line.strip_prefix("AF_PROGRESS:").and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) {
+                self.update(&task.id, |t| t.status = Status::Downloading)?;
+                let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+                let downloaded = engine::download(&self.tools, &task.request, &work, cancel, |line| {
+                    if last.elapsed() < std::time::Duration::from_millis(400) {
+                        return;
+                    }
+                    let Some(json) = line
+                        .strip_prefix("AF_PROGRESS:")
+                        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+                    else {
+                        return;
+                    };
                     last = std::time::Instant::now();
-                    let size = json["total_bytes"].as_f64().or_else(|| json["total_bytes_estimate"].as_f64());
+                    let size = json["total_bytes"]
+                        .as_f64()
+                        .or_else(|| json["total_bytes_estimate"].as_f64());
                     let done = json["downloaded_bytes"].as_f64().unwrap_or(0.0);
-                    let _ = self.update(&task.id, |t| { t.progress = size.filter(|s| *s > 0.0).map(|s| (done/s*100.0).clamp(0.0,99.0)).unwrap_or(0.0); t.speed=json["speed"].as_f64(); t.eta=json["eta"].as_f64(); });
-                }
-            }).await?;
-            self.update(&task.id, |t| {t.status=Status::Processing; t.speed=None; t.eta=None;})?;
+                    let progress = size
+                        .filter(|s| *s > 0.0)
+                        .map(|s| (done / s * 100.0).clamp(0.0, 99.0))
+                        .unwrap_or(0.0);
+                    let _ = self.update_download_progress(
+                        &task.id,
+                        progress,
+                        json["speed"].as_f64(),
+                        json["eta"].as_f64(),
+                    );
+                })
+                .await?;
+                self.update(&task.id, |t| {
+                    t.status = Status::Processing;
+                    t.speed = None;
+                    t.eta = None;
+                })?;
                 engine::convert(&self.tools, &downloaded, &task.request, &work, cancel).await?
             };
             let info = engine::validate_output(&self.tools, &converted, &task.request, cancel).await?;
@@ -839,6 +886,30 @@ mod tests {
     }
     fn code(result: Result<Task>) -> String {
         result.map(|_| String::new()).unwrap_or_else(|e| e.code)
+    }
+
+    #[test]
+    fn download_progress_is_live_and_transitions_are_persisted() {
+        let f = fixture(&[("a", "https://vimeo.com/1", "mp3", Status::Queued, false, 1)]);
+        let queue = &f.queue;
+        queue.update("a", |t| t.status = Status::Analyzing).unwrap();
+        queue
+            .update("a", |t| t.status = Status::Downloading)
+            .unwrap();
+        queue
+            .update_download_progress("a", 42.0, Some(1024.0), Some(10.0))
+            .unwrap();
+
+        assert_eq!(queue.tasks().unwrap()[0].progress, 42.0);
+        assert_eq!(queue.storage.tasks().unwrap()[0].progress, 0.0);
+        queue.update("a", |t| t.status = Status::Processing).unwrap();
+        queue
+            .update_download_progress("a", 99.0, None, None)
+            .unwrap();
+        assert_eq!(queue.tasks().unwrap()[0].progress, 42.0);
+        let stored = queue.storage.tasks().unwrap().remove(0);
+        assert_eq!(stored.status, Status::Processing);
+        assert_eq!(stored.progress, 42.0);
     }
 
     #[test]

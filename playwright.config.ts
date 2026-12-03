@@ -15,7 +15,10 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 850 } } },
-    { name: "compact", use: { viewport: { width: 780, height: 700 } } },
+    {
+      name: "compact",
+      use: { viewport: { width: 780, height: 700 }, reducedMotion: "reduce" },
+    },
     { name: "text-zoom", use: { viewport: { width: 1100, height: 850 } } },
   ],
 });

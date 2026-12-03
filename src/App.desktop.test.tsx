@@ -135,6 +135,25 @@ async function analyzeLink(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
 }
 describe("parcours natifs avec IPC simulé", () => {
+  it("permet de préparer un média pendant la vérification des composants", async () => {
+    let finishVerification!: (tools: ToolInfo[]) => void;
+    mock.tools.mockReturnValue(
+      new Promise<ToolInfo[]>((resolve) => {
+        finishVerification = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    await analyzeLink(user);
+    expect(await screen.findByText(media.title)).toBeVisible();
+    expect(screen.getByText("Vérification des composants…")).toBeVisible();
+
+    await act(async () => finishVerification([tool("deno", false)]));
+    expect(await setupPanel()).toBeVisible();
+    expect(screen.getByText(media.title)).toBeVisible();
+  });
+
   it("enregistre un profil appliqué et transmet ses options à la conversion locale", async () => {
     const user = userEvent.setup();
     mock.saveProfile.mockImplementation(async (profile: unknown) => [profile]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -92,7 +92,7 @@ export function App() {
   const [page, setPage] = useState<Page>("home");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [settings, setSettings] = useState(defaultSettings);
-  const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [tools, setTools] = useState<ToolInfo[] | null>(desktop ? null : []);
   const [sources, setSources] = useState<ToolSource[]>([]);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
     null,
@@ -129,23 +129,31 @@ export function App() {
         else stop();
       })
       .catch(report);
-    void Promise.all([
-      native.tasks(),
-      native.settings(),
-      native.tools(),
-      native.toolSources(),
-    ])
-      .then(([list, preferences, components, pinned]) => {
+    void Promise.all([native.tasks(), native.settings()])
+      .then(([list, preferences]) => {
         if (alive) {
           setTasks(list);
           setSettings(preferences);
+        }
+      })
+      .catch((error: unknown) => {
+        if (alive) report(error);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    void Promise.all([native.tools(), native.toolSources()])
+      .then(([components, pinned]) => {
+        if (alive) {
           setTools(components);
           setSources(pinned);
         }
       })
-      .catch(report)
-      .finally(() => {
-        if (alive) setLoading(false);
+      .catch((error: unknown) => {
+        if (alive) {
+          setTools([]);
+          report(error);
+        }
       });
     return () => {
       alive = false;
@@ -153,7 +161,13 @@ export function App() {
     };
   }, [report]);
   const active = tasks.filter((t) => !terminal(t.status)).length;
-  const missingTools = tools.some((t) => !t.ready);
+  const missingTools = tools?.some((t) => !t.ready);
+  const componentStatus =
+    tools === null
+      ? "Vérification des composants…"
+      : tools.length === 0
+        ? "État des composants indisponible"
+        : `${tools.filter((t) => t.ready).length}/4 composants vérifiés`;
   function installed(list: ToolInfo[]) {
     setTools(list);
     if (list.every((t) => t.ready))
@@ -320,9 +334,9 @@ export function App() {
           <span>
             <ShieldCheck size={14} /> Aucun compte · Aucune télémétrie
           </span>
-          <span>
+          <span aria-live={desktop ? "polite" : undefined}>
             {desktop
-              ? `${tools.filter((t) => t.ready).length}/4 composants vérifiés`
+              ? componentStatus
               : "Les commandes natives sont désactivées"}
           </span>
         </footer>
@@ -1167,20 +1181,22 @@ function TaskList({
       alive = false;
     };
   }, [history, finished, notify]);
-  const list = sortTasks(
-    tasks.filter(
+  const list = useMemo(() => {
+    const query = search.toLocaleLowerCase("fr");
+    const matching = tasks.filter(
       (t) =>
         (!history || terminal(t.status)) &&
-        `${t.request.title} ${t.request.url} ${t.details?.creator ?? ""}`
-          .toLocaleLowerCase("fr")
-          .includes(search.toLocaleLowerCase("fr")) &&
         (filter === "all" ||
           (filter === "duplicates"
             ? duplicates.has(t.id)
-            : t.status === filter)),
-    ),
-    order,
-  );
+            : t.status === filter)) &&
+        (!query ||
+          `${t.request.title} ${t.request.url} ${t.details?.creator ?? ""}`
+            .toLocaleLowerCase("fr")
+            .includes(query)),
+    );
+    return sortTasks(matching, order);
+  }, [tasks, history, filter, duplicates, search, order]);
   const duplicateFiles = tasks.some((t) => duplicates.has(t.id) && t.path);
   const selectedFailures = tasks.filter(
     (task) =>
@@ -1587,7 +1603,7 @@ function Preferences({
   onTools,
 }: {
   initial: Settings;
-  tools: ToolInfo[];
+  tools: ToolInfo[] | null;
   sources: ToolSource[];
   onInstalled: (tools: ToolInfo[]) => void;
   report: (e: unknown) => void;
@@ -1731,7 +1747,7 @@ function Preferences({
           <h2>Composants multimédias</h2>
           <button
             className="text-button"
-            disabled={checking || !desktop}
+            disabled={checking || tools === null || !desktop}
             onClick={() => {
               setChecking(true);
               void onTools()
@@ -1744,13 +1760,13 @@ function Preferences({
           </button>
         </div>
         <ToolList tools={tools} />
-        {tools.some((t) => !t.ready) ? (
+        {tools?.some((t) => !t.ready) ? (
           <ToolSetup
             sources={sources}
             report={report}
             onInstalled={onInstalled}
           />
-        ) : (
+        ) : tools !== null && (
           <p className="hint">
             Téléchargés depuis leurs distributeurs officiels et vérifiés par
             SHA-256 à chaque utilisation. Aucune mise à jour silencieuse.
@@ -1875,7 +1891,9 @@ function ToolSetup({
     </section>
   );
 }
-function ToolList({ tools }: { tools: ToolInfo[] }) {
+function ToolList({ tools }: { tools: ToolInfo[] | null }) {
+  if (tools === null)
+    return <p className="hint">Vérification des composants…</p>;
   return (
     <div className="tool-list">
       {(tools.length
@@ -1884,7 +1902,9 @@ function ToolList({ tools }: { tools: ToolInfo[] }) {
             name,
             version: "Non vérifié",
             ready: false,
-            detail: "Disponible dans l’application Windows",
+            detail: desktop
+              ? "État indisponible"
+              : "Disponible dans l’application Windows",
           }))
       ).map((tool) => (
         <div className="tool-row" key={tool.name}>
@@ -1897,7 +1917,7 @@ function ToolList({ tools }: { tools: ToolInfo[] }) {
     </div>
   );
 }
-function About({ tools }: { tools: ToolInfo[] }) {
+function About({ tools }: { tools: ToolInfo[] | null }) {
   return (
     <div className="about-page">
       <div className="about-logo">
