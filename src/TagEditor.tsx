@@ -122,7 +122,7 @@ export function TagEditor({
         />
         {draft.suggestion && !draft.artist.trim() && (
           <p className="tag-hint">
-            Le titre de la vidéo semble suivre « Artiste - Titre » : artiste «{" "}
+            Le titre du média semble suivre « Artiste - Titre » : artiste «{" "}
             {draft.suggestion.artist} », titre « {draft.suggestion.title} ».{" "}
             <button
               type="button"
@@ -140,7 +140,7 @@ export function TagEditor({
         )}
         {draft.channel && (
           <>
-            <label htmlFor={`${id}-channel`}>Chaîne YouTube</label>
+            <label htmlFor={`${id}-channel`}>Compte de la source</label>
             <div className="tag-channel">
               <input id={`${id}-channel`} value={draft.channel} readOnly />
               <button
@@ -153,7 +153,7 @@ export function TagEditor({
               </button>
             </div>
             <p className="tag-hint">
-              La chaîne peut être un diffuseur plutôt que l’interprète.
+              Ce compte peut appartenir à un diffuseur plutôt qu’à l’interprète.
             </p>
           </>
         )}
@@ -165,7 +165,7 @@ export function TagEditor({
             onChange={(e) => void toggleThumbnail(e.target.checked)}
           />
           {draft.thumbnail
-            ? "Récupérer la miniature de la vidéo comme pochette"
+            ? "Récupérer la miniature comme pochette"
             : "Aucune miniature fournie par la source"}
         </label>
         {draft.useThumbnail && draft.thumbnailError && !draft.local && (

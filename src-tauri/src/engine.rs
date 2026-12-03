@@ -101,6 +101,71 @@ pub fn parse_media(output: &str, source: &str) -> Result<Media> {
     parse_media_page(output, source, 1)
 }
 
+/// A bounded text search; a result is only offered for explicit selection.
+pub async fn search_music(
+    tools: &Tools,
+    query: &str,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<PlaylistEntry>> {
+    search_music_on(tools, query, MusicSource::Youtube, cancel).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MusicSource {
+    YoutubeMusic,
+    Youtube,
+    SoundCloud,
+}
+
+pub(crate) async fn search_music_on(
+    tools: &Tools,
+    query: &str,
+    source: MusicSource,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<PlaylistEntry>> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
+        return Err(AppError::new("INVALID_SEARCH", "Indiquez un titre ou un artiste sur une seule ligne, avec 200 caractères au maximum."));
+    }
+    let broker = NetworkBroker::start().await?;
+    let mut args = base_args(&broker.address, tools)?;
+    let target = match source {
+        MusicSource::YoutubeMusic => {
+            let mut url = url::Url::parse("https://music.youtube.com/search").map_err(AppError::internal)?;
+            url.query_pairs_mut().append_pair("q", query);
+            url.set_fragment(Some("songs"));
+            url.to_string()
+        }
+        MusicSource::Youtube => format!("ytsearch6:{query}"),
+        MusicSource::SoundCloud => format!("scsearch6:{query}"),
+    };
+    args.extend([
+        "--dump-single-json".into(),
+        "--flat-playlist".into(),
+        "--playlist-end".into(),
+        "6".into(),
+        "--skip-download".into(),
+        "--".into(),
+        target,
+    ]);
+    let output = process::run(
+        &tools.verified("yt-dlp")?,
+        &args,
+        None,
+        cancel,
+        Duration::from_secs(35),
+        |_| {},
+    ).await?;
+    let media = parse_media(&output, "https://www.youtube.com/results")?;
+    Ok(media.entries.into_iter().filter(|entry| {
+        security::validate_url(&entry.url).is_ok_and(|url| match source {
+            MusicSource::SoundCloud => matches!(url.host_str(), Some("soundcloud.com" | "www.soundcloud.com")),
+            _ => matches!(url.host_str(), Some("www.youtube.com" | "youtube.com" | "music.youtube.com"))
+                && url.path() == "/watch",
+        })
+    }).take(6).collect())
+}
+
 fn media_key(data: &Value) -> Option<String> {
     let extractor = ["ie_key", "extractor_key", "extractor"]
         .iter()
@@ -209,6 +274,12 @@ fn music(data: &Value) -> MusicInfo {
             .or_else(|| text(&data["artist"])),
         channel: text(&data["channel"]).or_else(|| text(&data["uploader"])),
         thumbnail: text(&data["thumbnail"]).filter(|url: &String| thumbnail_url(url).is_ok()),
+        verified_channel: data["channel_is_verified"].as_bool().unwrap_or(false),
+        audio_bitrate: data["formats"].as_array().into_iter().flatten()
+            .filter(|format| format["acodec"].as_str().is_some_and(|codec| codec != "none"))
+            .filter_map(|format| format["abr"].as_f64())
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+            .reduce(f64::max),
     }
 }
 

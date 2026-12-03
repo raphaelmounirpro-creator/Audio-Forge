@@ -102,14 +102,26 @@ export function validateUrl(input: string): string | null {
         "youtube.com",
         "youtu.be",
         "vimeo.com",
+        "soundcloud.com",
         "wikimedia.org",
         "archive.org",
       ].some((d) => u.hostname === d || u.hostname.endsWith("." + d))
     )
-      return "Source compatible attendue : YouTube, Vimeo, Wikimedia ou Archive.org.";
+      return "Source compatible attendue : YouTube, Vimeo, SoundCloud, Wikimedia ou Archive.org.";
     return null;
   } catch {
     return "Ce lien ne semble pas valide. Collez son adresse HTTPS complète.";
+  }
+}
+
+export function isCatalogLink(input: string): boolean {
+  try {
+    const url = new URL(input);
+    return url.protocol === "https:" &&
+      !url.username && !url.password && !url.hash && !url.port &&
+      ["open.spotify.com", "www.deezer.com", "deezer.com"].includes(url.hostname);
+  } catch {
+    return false;
   }
 }
 

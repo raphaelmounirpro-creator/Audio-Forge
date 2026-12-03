@@ -6,6 +6,30 @@ use std::{
 use url::Url;
 
 pub fn validate_url(input: &str) -> Result<Url> {
+    let url = parse_public_https(input)?;
+    let host = url.host_str().ok_or_else(invalid_url)?;
+    if matches!(host, "soundcloud.com" | "www.soundcloud.com") {
+        let segments: Vec<_> = url.path().trim_end_matches('/').split('/').skip(1).collect();
+        let public_path = match segments.as_slice() {
+            [artist, title] => !artist.is_empty() && !title.is_empty() && !title.starts_with("s-") && *title != "sets",
+            [artist, "sets", title] => !artist.is_empty() && !title.is_empty(),
+            _ => false,
+        };
+        if !public_path || url.query_pairs().any(|(key, _)| key.eq_ignore_ascii_case("secret_token")) {
+            return Err(AppError::new("UNSUPPORTED_URL", "Utilisez l’adresse publique complète d’un titre ou d’une playlist SoundCloud."));
+        }
+        return Ok(url);
+    }
+    if !["youtube.com", "youtu.be", "vimeo.com", "wikimedia.org", "archive.org"]
+        .iter()
+        .any(|base| domain_matches(host, base))
+    {
+        return Err(AppError::new("UNSUPPORTED_URL", "Utilisez un lien public autorisé YouTube, Vimeo, SoundCloud, Wikimedia ou Archive.org."));
+    }
+    Ok(url)
+}
+
+pub(crate) fn parse_public_https(input: &str) -> Result<Url> {
     if input.len() > 4096 {
         return Err(invalid_url());
     }
@@ -17,20 +41,6 @@ pub fn validate_url(input: &str) -> Result<Url> {
         || url.fragment().is_some()
     {
         return Err(invalid_url());
-    }
-    let host = url.host_str().ok_or_else(invalid_url)?;
-    // Initial release deliberately supports a narrow set of public sources.
-    if ![
-        "youtube.com",
-        "youtu.be",
-        "vimeo.com",
-        "wikimedia.org",
-        "archive.org",
-    ]
-    .iter()
-    .any(|base| domain_matches(host, base))
-    {
-        return Err(AppError::new("UNSUPPORTED_URL", "Source non prise en charge. Utilisez un lien public YouTube, Vimeo, Wikimedia ou Archive.org autorisé."));
     }
     Ok(url)
 }
@@ -244,7 +254,7 @@ pub fn read_link_list(path: &Path) -> Result<String> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.starts_with('#') && !line.chars().any(char::is_whitespace))
-        .filter(|line| validate_url(line).is_ok())
+        .filter(|line| validate_url(line).is_ok() || crate::catalog::is_catalog_link(line))
         .collect::<Vec<_>>()
         .join("\n"))
 }

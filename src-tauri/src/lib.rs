@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod domain;
 pub mod engine;
 pub mod error;
@@ -5,6 +6,7 @@ pub mod error;
 mod extractors;
 pub mod install;
 pub mod mp3_tags;
+pub mod music_match;
 mod native_media;
 #[cfg(windows)]
 mod net;
@@ -16,6 +18,8 @@ pub mod recycle;
 pub mod security;
 pub mod storage;
 pub mod tools;
+#[cfg(all(windows, feature = "desktop"))]
+mod updater;
 
 #[cfg(feature = "desktop")]
 mod desktop {
@@ -35,10 +39,12 @@ mod desktop {
     /// At most one component installation; its sender allows cancellation.
     #[derive(Default)]
     struct Installer(Mutex<Option<watch::Sender<bool>>>);
-    struct InstallGuard<'a>(&'a Installer);
+    #[derive(Default)]
+    struct MusicResolution(Mutex<Option<watch::Sender<bool>>>);
+    struct InstallGuard<'a>(&'a Mutex<Option<watch::Sender<bool>>>);
     impl Drop for InstallGuard<'_> {
         fn drop(&mut self) {
-            if let Ok(mut slot) = self.0 .0.lock() {
+            if let Ok(mut slot) = self.0.lock() {
                 *slot = None;
             }
         }
@@ -66,7 +72,7 @@ mod desktop {
             *slot = Some(sender);
             receiver
         };
-        let _guard = InstallGuard(installer.inner());
+        let _guard = InstallGuard(&installer.inner().0);
         crate::install::install(
             &queue.tools,
             &crate::install::sources(),
@@ -120,6 +126,48 @@ mod desktop {
             crate::engine::analyze(&queue.tools, &url, start.unwrap_or(1), &mut cancel).await?;
         queue.remember_analysis(&media)?;
         Ok(media)
+    }
+    #[tauri::command]
+    async fn import_music_catalog(url: String) -> Result<crate::catalog::Catalog> {
+        let (_tx, mut cancel) = watch::channel(false);
+        crate::catalog::import(&url, &mut cancel).await
+    }
+    #[tauri::command]
+    async fn search_music(
+        queue: State<'_, AppQueue>,
+        query: String,
+    ) -> Result<Vec<PlaylistEntry>> {
+        let (_tx, mut cancel) = watch::channel(false);
+        crate::engine::search_music(&queue.tools, &query, &mut cancel).await
+    }
+    #[tauri::command]
+    async fn resolve_music_source(
+        queue: State<'_, AppQueue>,
+        resolution: State<'_, MusicResolution>,
+        track: crate::catalog::CatalogTrack,
+    ) -> Result<Option<Media>> {
+        let mut cancel = {
+            let mut slot = resolution.0.lock().map_err(AppError::internal)?;
+            if slot.is_some() {
+                return Err(AppError::new("RESOLUTION_RUNNING", "Une recherche de source audio est déjà en cours."));
+            }
+            let (sender, receiver) = watch::channel(false);
+            *slot = Some(sender);
+            receiver
+        };
+        let _guard = InstallGuard(&resolution.inner().0);
+        let source = crate::music_match::resolve(&queue.tools, &track, &mut cancel).await?;
+        if let Some(media) = &source {
+            queue.remember_analysis(media)?;
+        }
+        Ok(source)
+    }
+    #[tauri::command]
+    fn cancel_music_resolution(resolution: State<'_, MusicResolution>) -> Result<()> {
+        if let Some(sender) = resolution.0.lock().map_err(AppError::internal)?.as_ref() {
+            let _ = sender.send(true);
+        }
+        Ok(())
     }
     #[tauri::command]
     fn enqueue_download(
@@ -318,8 +366,10 @@ mod desktop {
         Ok(())
     }
     pub fn run() {
-        tauri::Builder::default()
-            .plugin(tauri_plugin_dialog::init())
+        let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+        #[cfg(windows)]
+        let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        builder
             .setup(|app| {
                 let data = app.path().app_local_data_dir()?;
                 std::fs::create_dir_all(&data)?;
@@ -360,10 +410,17 @@ mod desktop {
                 queue.start();
                 app.manage(queue);
                 app.manage(Installer::default());
+                app.manage(MusicResolution::default());
+                #[cfg(windows)]
+                app.manage(crate::updater::UpdateInstallation::default());
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![
                 get_tasks,
+                #[cfg(windows)]
+                crate::updater::check_app_update,
+                #[cfg(windows)]
+                crate::updater::install_app_update,
                 get_settings,
                 save_settings,
                 get_tools,
@@ -371,6 +428,10 @@ mod desktop {
                 install_tools,
                 cancel_tools_install,
                 analyze_media,
+                import_music_catalog,
+                search_music,
+                resolve_music_source,
+                cancel_music_resolution,
                 enqueue_download,
                 fetch_thumbnail,
                 choose_cover_image,

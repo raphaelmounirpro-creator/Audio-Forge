@@ -11,6 +11,8 @@ import type {
 } from "./types";
 
 const mock = vi.hoisted(() => ({
+  checkUpdate: vi.fn(),
+  installUpdate: vi.fn(),
   tasks: vi.fn(),
   settings: vi.fn(),
   tools: vi.fn(),
@@ -28,6 +30,10 @@ const mock = vi.hoisted(() => ({
   fileSizes: vi.fn(),
   retryFailed: vi.fn(),
   importLinks: vi.fn(),
+  importCatalog: vi.fn(),
+  searchMusic: vi.fn(),
+  resolveMusic: vi.fn(),
+  cancelMusicResolution: vi.fn(),
   exportPlaylist: vi.fn(),
   chooseLocalMedia: vi.fn(),
   existing: vi.fn(),
@@ -118,6 +124,8 @@ const setupPanel = () =>
   screen.findByRole("region", { name: "Installer les composants multimédias" });
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.checkUpdate.mockResolvedValue(null);
+  mock.installUpdate.mockResolvedValue(undefined);
   mock.tasks.mockResolvedValue([]);
   mock.settings.mockResolvedValue(settings);
   mock.tools.mockResolvedValue([]);
@@ -132,12 +140,110 @@ beforeEach(() => {
   mock.duplicates.mockResolvedValue([]);
   mock.saveSettings.mockResolvedValue(undefined);
 });
+
+describe("mise à jour d’AudioForge", () => {
+  it("vérifie au démarrage et attend le clic avant d’installer", async () => {
+    mock.checkUpdate.mockResolvedValue("0.1.2");
+    render(<App />);
+    expect(await screen.findByText("Mise à jour 0.1.2 disponible")).toBeVisible();
+    expect(mock.checkUpdate).toHaveBeenCalledTimes(1);
+    expect(mock.installUpdate).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Installer la mise à jour" }));
+    expect(mock.installUpdate).toHaveBeenCalledWith("0.1.2");
+  });
+
+  it("laisse travailler hors ligne et permet de relancer la vérification", async () => {
+    mock.checkUpdate.mockRejectedValueOnce(new Error("GitHub inaccessible"));
+    render(<App />);
+    await userEvent.click(screen.getByRole("button", { name: "À propos" }));
+    expect(screen.queryByText("GitHub inaccessible")).not.toBeInTheDocument();
+    mock.checkUpdate.mockResolvedValue("0.1.2");
+    await userEvent.click(await screen.findByRole("button", { name: "Vérifier les mises à jour" }));
+    expect(await screen.findByText("Mise à jour 0.1.2 disponible")).toBeVisible();
+  });
+});
 async function analyzeLink(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByLabelText("Vos liens audio ou vidéo");
   await user.type(screen.getByLabelText("Vos liens audio ou vidéo"), media.url);
   await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
 }
 describe("parcours natifs avec IPC simulé", () => {
+  it("met en file une liste musicale entière sans la limite du formulaire et inclut les pochettes", async () => {
+    const user = userEvent.setup();
+    const catalogUrl = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const cover = { kind: "thumbnail", url: "https://i.ytimg.com/vi/sky/hqdefault.jpg" };
+    const tracks = Array.from({ length: 27 }, (_, index) => ({
+      url: `${catalogUrl}/titre-${index}`, title: `Titre ${index}`, artist: "Artiste", duration: 200,
+    }));
+    mock.importCatalog.mockResolvedValue({ url: catalogUrl, title: "Catalogue complet", tracks, partial: false });
+    mock.resolveMusic.mockImplementation(async (track: { title: string }) => ({
+      ...media,
+      url: `https://music.youtube.com/watch?v=${track.title.split(" ").at(-1)}`,
+      music: { thumbnail: cover.url },
+    }));
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), catalogUrl);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    await waitFor(() => expect(mock.enqueue).toHaveBeenCalledTimes(27));
+    expect(mock.resolveMusic).toHaveBeenCalledTimes(27);
+    expect(mock.enqueue).toHaveBeenNthCalledWith(27,
+      expect.objectContaining({ url: "https://music.youtube.com/watch?v=26", destination: settings.destination, tags: { title: "Titre 26", artist: "Artiste", cover } }),
+      false, expect.objectContaining({ playlist: { id: catalogUrl, title: "Catalogue complet" } }),
+    );
+    expect(await screen.findByText("27 tâches ajoutées à la file.")).toBeVisible();
+  });
+  it("charge automatiquement les pages restantes d’une playlist vidéo avant de la mettre en file", async () => {
+    const user = userEvent.setup();
+    const playlist = {
+      ...media, id: "list", url: "https://www.youtube.com/playlist?list=PLdemo", isPlaylist: true, title: "Playlist",
+      entries: [{ id: "one", url: "https://www.youtube.com/watch?v=one", title: "Premier", duration: 120 }],
+      nextStart: 201,
+    };
+    const second = { id: "two", url: "https://www.youtube.com/watch?v=two", title: "Second", duration: 180 };
+    mock.analyze.mockResolvedValueOnce(playlist).mockResolvedValueOnce({
+      ...playlist, nextStart: null, entries: [second],
+    });
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), playlist.url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await screen.findByText("Premier");
+    await user.selectOptions(screen.getByLabelText("Format"), "flac");
+    await user.click(screen.getByRole("button", { name: "Télécharger la liste entière" }));
+    expect(await screen.findByText("2 tâches ajoutées à la file.")).toBeVisible();
+    expect(mock.analyze).toHaveBeenLastCalledWith(playlist.url, 201);
+    expect(mock.enqueue).toHaveBeenNthCalledWith(2, expect.objectContaining({ url: second.url }), false,
+      expect.objectContaining({ playlist: { id: playlist.url, title: playlist.title } }),
+    );
+  });
+  it("importe une playlist Spotify et met en file la source YouTube explicitement choisie", async () => {
+    const user = userEvent.setup();
+    const catalogUrl = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const source = "https://www.youtube.com/watch?v=3YrKrmI3f3M";
+    mock.importCatalog.mockResolvedValue({
+      title: "Playlist de test",
+      url: catalogUrl,
+      tracks: [{ title: "Skyward", artist: "Scott Buckley", duration: 260, url: "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8" }],
+      partial: false,
+    });
+    mock.searchMusic.mockResolvedValue([{ id: "skyward", url: source, title: "Skyward version originale", duration: 260 }]);
+    mock.analyze.mockResolvedValue({ ...media, url: source, title: "Scott Buckley - Skyward [Audio]" });
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), catalogUrl);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await screen.findByRole("heading", { name: "Playlist de test" });
+    expect(mock.importCatalog).toHaveBeenCalledWith(catalogUrl);
+    expect(mock.enqueue).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Chercher des sources YouTube" }));
+    expect(mock.searchMusic).toHaveBeenCalledWith("Scott Buckley Skyward");
+    await user.click(await screen.findByRole("button", { name: "Choisir Skyward version originale" }));
+    await user.click(screen.getByRole("button", { name: "Analyser les sources choisies" }));
+    await user.click(await screen.findByRole("button", { name: "Ajouter aux téléchargements" }));
+    expect(mock.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ url: source, destination: settings.destination, tags: expect.objectContaining({ title: "Skyward", artist: "Scott Buckley" }) }),
+      false, expect.any(Object),
+    );
+  });
   it("prépare les composants manquants puis reprend automatiquement la première analyse", async () => {
     mock.tools.mockResolvedValue([tool("yt-dlp", false)]);
     mock.installTools.mockResolvedValue([tool("yt-dlp", true)]);
@@ -307,10 +413,10 @@ describe("parcours natifs avec IPC simulé", () => {
     const title = await screen.findByLabelText("Titre");
     expect(title).toHaveValue("BOSS");
     expect(screen.getByLabelText("Artiste")).toHaveValue("");
-    expect(screen.getByLabelText("Chaîne YouTube")).toHaveValue("Une chaîne");
+    expect(screen.getByLabelText("Compte de la source")).toHaveValue("Une chaîne");
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Récupérer la miniature de la vidéo comme pochette",
+        name: "Récupérer la miniature comme pochette",
       }),
     );
     expect(await screen.findByAltText("Pochette retenue")).toHaveAttribute(

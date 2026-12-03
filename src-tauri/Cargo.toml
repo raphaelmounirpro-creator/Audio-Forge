@@ -1,11 +1,11 @@
 [package]
 name = "audioforge"
-version = "0.1.0"
+version = "0.1.1"
 description = "Gestionnaire multimédia local et gratuit"
 license = "MIT"
 repository = "https://github.com/raphaelmounirpro-creator/Audio-Forge"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.90"
 
 [lib]
 name = "audioforge_lib"
@@ -18,7 +18,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-build"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater", "dep:tauri-build"]
 native-media-tests = []
 
 [build-dependencies]
@@ -36,6 +36,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
 same-file = "1"
 thiserror = "2"
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Recycle Bin for duplicate files; already present through Tauri.

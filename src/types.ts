@@ -100,6 +100,18 @@ export interface Media {
   mediaKey?: string | null;
   nextStart?: number | null;
 }
+export interface CatalogTrack {
+  title: string;
+  artist: string | null;
+  duration: number | null;
+  url: string;
+}
+export interface MusicCatalog {
+  title: string;
+  url: string;
+  tracks: CatalogTrack[];
+  partial: boolean;
+}
 /** Credits from the source; the channel may be a broadcaster. */
 export interface MusicInfo {
   track?: string | null;

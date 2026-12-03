@@ -91,8 +91,8 @@ pub struct DownloadRequest {
     pub tags: Option<TrackTags>,
 }
 
-/// Hosts that serve YouTube thumbnails, the only remote covers fetched.
-pub const THUMBNAIL_HOSTS: &[&str] = &["ytimg.com", "ggpht.com"];
+/// Hosts that serve YouTube and SoundCloud artwork.
+pub const THUMBNAIL_HOSTS: &[&str] = &["ytimg.com", "ggpht.com", "sndcdn.com"];
 pub const COVER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const TAG_LIMIT: usize = 500;
 
@@ -124,7 +124,7 @@ fn tag_text(value: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(TAG_LIMIT).collect())
 }
 
-/// HTTPS thumbnail on a YouTube image host, without credentials or port.
+/// HTTPS thumbnail on an authorized image host, without credentials or port.
 pub fn thumbnail_url(input: &str) -> Result<url::Url> {
     let url = (input.len() <= 4096)
         .then(|| url::Url::parse(input).ok())
@@ -361,6 +361,8 @@ pub struct MusicInfo {
     /// Channel or uploader, which may be a broadcaster.
     pub channel: Option<String>,
     pub thumbnail: Option<String>,
+    pub verified_channel: bool,
+    pub audio_bitrate: Option<f64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -3,11 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   Cleanup,
+  CatalogTrack,
   DownloadRequest,
   ExistingFile,
   Media,
   MediaDetails,
+  MusicCatalog,
   OutputOptions,
+  PlaylistEntry,
   Profile,
   Settings,
   Task,
@@ -37,6 +40,8 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args);
 }
 export const native = {
+  checkUpdate: () => call<string | null>("check_app_update"),
+  installUpdate: (version: string) => call<void>("install_app_update", { version }),
   tasks: () => call<Task[]>("get_tasks"),
   settings: () => call<Settings>("get_settings"),
   tools: () => call<ToolInfo[]>("get_tools"),
@@ -49,6 +54,11 @@ export const native = {
     call<void>("save_settings", { settings }),
   analyze: (url: string, start?: number) =>
     call<Media>("analyze_media", { url, start }),
+  importCatalog: (url: string) =>
+    call<MusicCatalog>("import_music_catalog", { url }),
+  searchMusic: (query: string) => call<PlaylistEntry[]>("search_music", { query }),
+  resolveMusic: (track: CatalogTrack) => call<Media | null>("resolve_music_source", { track }),
+  cancelMusicResolution: () => call<void>("cancel_music_resolution"),
   /** `allowExisting`: the user confirmed saving again a file already on disk. */
   enqueue: (
     request: DownloadRequest,

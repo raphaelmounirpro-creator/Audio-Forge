@@ -316,6 +316,12 @@ main {
 .notice .icon-button {
   margin-left: auto;
 }
+.app-update {
+  flex-wrap: wrap;
+}
+.app-update button {
+  margin-left: auto;
+}
 .link-panel {
   background: var(--surface);
   padding: 23px;
@@ -608,6 +614,27 @@ main {
   align-items: center;
   gap: 8px;
   margin-top: 12px;
+}
+.music-catalog-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.music-catalog-controls .field {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.music-catalog-controls select {
+  width: 100%;
+}
+.music-catalog-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.music-catalog-results a {
+  overflow-wrap: anywhere;
 }
 .library-toolbar p {
   flex: 1 1 12rem;

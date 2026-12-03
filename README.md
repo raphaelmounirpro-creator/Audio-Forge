@@ -23,13 +23,17 @@ Ouvrir <http://127.0.0.1:1420>. L'aperçu navigateur permet de parcourir l'inter
 
 Dans **Accueil**, ajoutez un lien public ou importez une liste, puis lancez l’analyse. Cochez les titres à récupérer et choisissez votre format. Utilisez **Changer de dossier** à côté de la sélection pour choisir le dossier local dans lequel enregistrer tous les titres de ce lot. **Ajouter aux téléchargements** lance la mise en file. Le dossier par défaut se définit dans **Paramètres**.
 
+Collez un lien public de titre, d’album ou de playlist Spotify ou Deezer pour importer le catalogue. Choisissez le dossier et le format audio, puis cliquez sur **Télécharger la liste entière**. AudioForge recherche d’abord sur YouTube Music, puis sur YouTube et enfin sur SoundCloud. Il privilégie la correspondance du titre, de l’artiste et de la durée, puis la source officielle identifiable, la disponibilité d’une pochette et le débit audio annoncé. Le moteur récupère le meilleur flux audio disponible. Les MP3 reçoivent le titre, l’artiste et la pochette de la source lorsqu’elle est disponible.
+
+L’analyse continue titre par titre. Les doublons sont ignorés et les titres dont la source reste incertaine sont signalés pour une sélection manuelle. L’arrêt de la préparation conserve les tâches déjà placées en file. Les playlists YouTube et SoundCloud disposent aussi d’une action **Télécharger la liste entière** qui charge automatiquement les pages restantes. Les catalogues Deezer sont parcourus jusqu’à la fin des pages publiques ou jusqu’à 2 000 entrées. Le catalogue Spotify donne accès aux titres renvoyés par sa page publique. Les réponses partielles identifiées sont signalées.
+
 Dans **Bibliothèque**, retrouvez les téléchargements et conversions terminés, recherchez par titre, artiste ou playlist d’origine et ouvrez un fichier dans le lecteur associé sous Windows. L’écran utilise l’historique local d’AudioForge et n’indexe pas les dossiers du PC. Un fichier déplacé ou supprimé doit être remis à son emplacement pour être ouvert ou exporté.
 
 Cochez les fichiers dans l’ordre souhaité et choisissez **Exporter en M3U8**. La playlist UTF-8 peut être ouverte dans VLC ou dans un autre lecteur compatible. Elle référence les médias sur le disque sans les recopier. Les chemins relatifs sont utilisés pour les fichiers situés dans le dossier d’export ou ses sous-dossiers. Les autres chemins sont absolus. AudioForge préserve tout fichier de playlist existant.
 
 Depuis **Accueil**, **Importer une liste TXT ou M3U** charge des liens à vérifier avant analyse. Pour les fichiers M3U/M3U8 UTF-8, seuls les liens HTTPS des sources déjà prises en charge sont repris. Les chemins locaux et les commentaires sont ignorés. Les manifestes HLS sont refusés. L’analyse se fait par groupes de 25 liens maximum.
 
-La bibliothèque et les playlists reprennent des idées de [Downtify](https://github.com/henriquesebastiao/downtify), sous licence AGPL-3.0. Leur implémentation a été écrite pour AudioForge sous MIT, sans reprendre le code ni les ressources graphiques du dépôt.
+L’import musical, la recherche de sources et les listes de lecture reprennent des parcours de [Downtify](https://github.com/henriquesebastiao/downtify). AudioForge les implémente dans son moteur Windows sous licence MIT. Le catalogue sert à identifier les titres. Le fichier est récupéré depuis la source audio choisie.
 
 ## Développement Windows
 
@@ -76,6 +80,12 @@ npm run desktop:build
 
 ### Mettre à jour l'application installée
 
+À partir d’AudioForge **0.1.1**, l’application vérifie les publications stables de GitHub en arrière-plan au démarrage. Lorsqu’une version plus récente est disponible, cliquez sur **Installer la mise à jour**. La file doit être au repos. AudioForge contrôle le SHA-256 et la signature liée à la version, puis lance l’installateur Windows et redémarre. Les réglages, l’historique et les fichiers restent dans leurs dossiers. En cas d’indisponibilité réseau, l’application reste utilisable et **À propos → Vérifier les mises à jour** relance la vérification.
+
+Pour distribuer une mise à jour, alignez les versions de `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` et `src-tauri/tauri.conf.json`. Après signature Windows et essai de l’installateur, exécutez `node scripts/prepare-app-update.mjs <chemin-vers-installateur-signé>`. Le script vérifie la signature Windows, signe le paquet final avec Tauri et produit `latest.json`. Joignez l’installateur et le manifeste à la release GitHub stable `v<version>` désignée comme dernière version. La clé privée Tauri et son mot de passe restent dans le profil Windows, sous `%LOCALAPPDATA%\AudioForge-Release-Signing`. Le projet doit conserver une sauvegarde privée de ce trousseau pour signer les mises à jour suivantes.
+
+### Mettre à jour une installation de développement
+
 Après une modification, `npm run app:update` remplace la réinstallation :
 
 1. refus si AudioForge n'est pas installé pour cet utilisateur, ou s'il est ouvert (un téléchargement en cours serait interrompu) ;
@@ -85,7 +95,7 @@ Après une modification, `npm run app:update` remplace la réinstallation :
 
 L'historique, les réglages et les composants de `%LOCALAPPDATA%\fr.audioforge.desktop` ne sont pas touchés. Le numéro de version reste celui de `tauri.conf.json`. Le contrôle final ignore uniquement les 3 octets du type de paquet que Tauri écrit dans la copie installée (`NSS`) et rétablit dans sa sortie de compilation (`UNK`). À la première exécution, Tauri télécharge NSIS 3.13 et `nsis_tauri_utils` depuis GitHub (empreintes contrôlées par Tauri) dans `%LOCALAPPDATA%\tauri\NSIS`. Cette commande sert au développement sur ce PC : elle ne publie rien et ne constitue pas une mise à jour pour les utilisateurs.
 
-La configuration cible NSIS, en français, installation par utilisateur. Le nom de version est **0.1.0**. Le bundler a produit l'installateur dans le disque jetable de Sandbox, puis il a été exporté et copié dans `releases/0.1.0/AudioForge_0.1.0_x64-setup.exe`. Les preuves sont à côté : `build-result.json`, `installed-smoke.json`, `build.log`, `SHA256SUMS.txt`. Il n'a pas été installé automatiquement sur le PC hôte ; son acceptation sur l'hôte reste soumise aux protections Windows actives.
+La configuration cible NSIS en français avec une installation par utilisateur. Le précédent essai Windows Sandbox de la **0.1.0** a produit les preuves `build-result.json`, `installed-smoke.json`, `build.log` et `SHA256SUMS.txt` dans `releases/0.1.0/`. Le comportement sur le PC hôte dépend des protections Windows actives.
 
 WebView2 est configuré avec un bootstrapper téléchargé si nécessaire : une installation sans réseau n'est pas encore prise en charge lorsqu'il manque. Aucune signature payante n'est imposée ; les avertissements liés à une application non signée restent possibles. La distribution publique est à différer jusqu'aux tests natifs et à la revue des licences.
 

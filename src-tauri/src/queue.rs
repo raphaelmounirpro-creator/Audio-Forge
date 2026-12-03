@@ -64,6 +64,17 @@ impl Queue {
     pub fn tasks(&self) -> Result<Vec<Task>> {
         Ok(self.tasks.lock().map_err(AppError::internal)?.clone())
     }
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn when_idle<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        let tasks = self.tasks.lock().map_err(AppError::internal)?;
+        if tasks.iter().any(|task| !task.status.terminal()) {
+            return Err(AppError::new(
+                "APP_UPDATE_QUEUE_BUSY",
+                "Attendez la fin des téléchargements ou des conversions avant la mise à jour.",
+            ));
+        }
+        action()
+    }
     pub fn settings(&self) -> Result<Settings> {
         Ok(self.settings.lock().map_err(AppError::internal)?.clone())
     }

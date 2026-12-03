@@ -276,12 +276,16 @@ impl Client {
     }
 
     pub(crate) fn json(&self, url: &Url, hosts: Hosts) -> Result<Value> {
-        let response = self.request(url, "GET", hosts, "Accept: application/json\r\n")?;
+        let body = self.read(url, hosts, "application/json", JSON_LIMIT)?;
+        serde_json::from_slice(&body).map_err(|_| network("La réponse du site est illisible."))
+    }
+
+    pub(crate) fn read(&self, url: &Url, hosts: Hosts, accept: &str, limit: usize) -> Result<Vec<u8>> {
+        let response = self.request(url, "GET", hosts, &format!("Accept: {accept}\r\n"))?;
         if response.status != 200 {
             return Err(status_error(response.status));
         }
-        let body = response.body(JSON_LIMIT)?;
-        serde_json::from_slice(&body).map_err(|_| network("La réponse du site est illisible."))
+        response.body(limit)
     }
 
     /// Small image such as a video thumbnail, whatever its announced type:
@@ -571,7 +575,7 @@ impl Response<'_> {
         Ok(size as usize)
     }
 
-    fn body(&self, limit: usize) -> Result<Vec<u8>> {
+    pub(crate) fn body(&self, limit: usize) -> Result<Vec<u8>> {
         if self.length()?.is_some_and(|size| size > limit as u64) {
             return Err(network("La réponse du site est trop volumineuse."));
         }

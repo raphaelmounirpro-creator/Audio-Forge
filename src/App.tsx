@@ -28,10 +28,12 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CatalogTrack,
   DownloadRequest,
   ExistingFile,
   Media,
   MediaDetails,
+  MusicCatalog as Catalog,
   OutputOptions,
   Page,
   PlaylistEntry,
@@ -43,12 +45,16 @@ import type {
   ToolSource,
 } from "./types";
 import { desktop, errorMessage, native } from "./services/native";
+import { AppUpdate } from "./AppUpdate";
+import { version } from "../package.json";
 import { MediaLibrary } from "./MediaLibrary";
+import { MusicCatalog } from "./MusicCatalog";
 import { TagEditor, draftTags, initialDraft, type TagDraft } from "./TagEditor";
 import {
   cleanupMessage,
   duration,
   formatLabel,
+  isCatalogLink,
   outputKey,
   plural,
   size,
@@ -91,6 +97,8 @@ const videoFormats = [
   ["webm", "WebM"],
   ["original", "Original (MKV si fusion)"],
 ];
+
+type BatchResult = { unmatched: string[]; errors: number; cancelled: boolean };
 
 export function App() {
   const [page, setPage] = useState<Page>("home");
@@ -228,7 +236,7 @@ export function App() {
           </p>
         </div>
         <div className="version">
-          AudioForge <span>v0.1.0 · Développement</span>
+          AudioForge <span>v{version}</span>
         </div>
       </aside>
       <div className="workspace">
@@ -240,6 +248,7 @@ export function App() {
           </span>
         </header>
         <main id="content" tabIndex={-1}>
+          <AppUpdate showControls={page === "about"} busy={active > 0 || installing} />
           {!desktop && (
             <div className="preview-banner">
               <Info size={18} />
@@ -290,18 +299,24 @@ export function App() {
                   settings={settings}
                   report={report}
                   prepare={missingTools ? prepareTools : undefined}
-                  onEnqueued={async (count, skipped) => {
+                  onEnqueued={async (count, skipped, batch) => {
                     await refresh();
                     const ignored = skipped
                       ? ` ${plural(skipped, "fichier existant ignoré", "fichiers existants ignorés")}.`
                       : "";
+                    const omitted = batch?.unmatched.length
+                      ? ` Sans source fiable (${batch.unmatched.length}) : ${batch.unmatched.slice(0, 4).join(", ")}${batch.unmatched.length > 4 ? "…" : "."}`
+                      : "";
+                    const errors = batch?.errors ? ` ${plural(batch.errors, "échec", "échecs")} pendant la préparation.` : "";
+                    const cancelled = batch?.cancelled ? " Préparation arrêtée." : "";
+                    const main = count
+                      ? `${plural(count, "tâche ajoutée", "tâches ajoutées")} à la file.${ignored}`
+                      : `Aucun média ajouté.${ignored}`;
                     setNotice({
-                      text: count
-                        ? `${plural(count, "tâche ajoutée", "tâches ajoutées")} à la file.${ignored}`
-                        : `Aucun média ajouté.${ignored}`,
-                      error: false,
+                      text: main + omitted + errors + cancelled,
+                      error: Boolean(batch?.errors),
                     });
-                    if (count) setPage("downloads");
+                    if (count && !omitted && !errors && !cancelled) setPage("downloads");
                   }}
                 />
               )}
@@ -364,10 +379,11 @@ function Home({
   settings: Settings;
   report: (e: unknown) => void;
   prepare?: (() => Promise<void>) | undefined;
-  onEnqueued: (count: number, skipped: number) => Promise<void>;
+  onEnqueued: (count: number, skipped: number, batch?: BatchResult) => Promise<void>;
 }) {
   const [input, setInput] = useState("");
   const [media, setMedia] = useState<Media[]>([]);
+  const [catalogs, setCatalogs] = useState<Catalog[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [existing, setExisting] = useState<ExistingFile[]>([]);
   const [confirming, setConfirming] = useState(false);
@@ -384,10 +400,19 @@ function Home({
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [analysis, setAnalysis] = useState("");
+  const [batchStatus, setBatchStatus] = useState("");
+  const batch = useRef<AbortController | null>(null);
   const [inputError, setInputError] = useState("");
   /** MP3 tags of each analysed single media, by link. */
   const [drafts, setDrafts] = useState<Record<string, TagDraft>>({});
   const tagsApply = kind === "audio" && format === "mp3";
+  useEffect(() => () => {
+    if (batch.current) {
+      batch.current.abort();
+      batch.current = null;
+      void native.cancelMusicResolution().catch(() => {});
+    }
+  }, []);
   useEffect(() => {
     if (!desktop) return;
     let active = true;
@@ -559,7 +584,8 @@ function Home({
   const conflicts = chosen.filter((e) =>
     copiesOf(e.url).some((f) => outputKey(f.request) === output),
   );
-  function clearResults() {
+  function clearResults(keepCatalogs = false) {
+    if (!keepCatalogs) setCatalogs([]);
     setMedia([]);
     setDrafts({});
     setSelected(new Set());
@@ -568,8 +594,11 @@ function Home({
   }
   async function analyze(e: FormEvent) {
     e.preventDefault();
+    await analyzeLinks(splitUrls(input));
+  }
+  async function analyzeLinks(urls: string[], catalogChoices?: Map<string, CatalogTrack>) {
+    if (busy || adding) return;
     setInputError("");
-    const urls = splitUrls(input);
     if (!urls.length) {
       setInputError("Collez au moins un lien à analyser.");
       return;
@@ -578,16 +607,16 @@ function Home({
       setInputError("Analysez au maximum 25 liens à la fois.");
       return;
     }
-    const invalid = urls.map(validateUrl).find(Boolean);
+    const invalid = urls.filter((url) => !isCatalogLink(url)).map(validateUrl).find(Boolean);
     if (invalid) {
       setInputError(invalid);
       return;
     }
     setBusy(true);
-    clearResults();
+    clearResults(Boolean(catalogChoices));
     const result: Media[] = [];
     try {
-      if (prepare) {
+      if (prepare && urls.some((url) => !isCatalogLink(url))) {
         setAnalysis("Préparation des composants multimédias…");
         try {
           await prepare();
@@ -599,7 +628,21 @@ function Home({
       for (const [index, url] of urls.entries()) {
         setAnalysis(`Analyse du lien ${index + 1} sur ${urls.length}…`);
         try {
-          const item = await native.analyze(url);
+          if (isCatalogLink(url)) {
+            const catalog = await native.importCatalog(url);
+            setCatalogs((old) => old.some((item) => item.url === catalog.url) ? old : [...old, catalog]);
+            continue;
+          }
+          const analyzed = await native.analyze(url);
+          const track = catalogChoices?.get(url);
+          const item = track && !analyzed.isPlaylist
+            ? {
+              ...analyzed,
+              title: track.title,
+              creator: track.artist || analyzed.creator,
+              music: { ...analyzed.music, track: track.title, artist: track.artist || analyzed.music?.artist },
+            }
+            : analyzed;
           result.push(item);
           setMedia([...result]);
           if (!item.isPlaylist)
@@ -664,6 +707,121 @@ function Home({
       setBusy(false);
       setAnalysis("");
     }
+  }
+  function stopBatch() {
+    batch.current?.abort();
+    void native.cancelMusicResolution().catch(report);
+  }
+  function addResolved(source: Media, track: Pick<CatalogTrack, "title" | "artist">, details: MediaDetails) {
+    const cover = source.music?.thumbnail;
+    return native.enqueue({
+      ...outputOptions,
+      url: source.url,
+      title: track.title,
+      tags: tagsApply ? {
+        title: track.title,
+        artist: track.artist || source.music?.artist || null,
+        cover: cover ? { kind: "thumbnail", url: cover } : null,
+      } : null,
+    }, false, details);
+  }
+  async function runBatch(
+    totalLabel: string,
+    resolveItems: (signal: AbortSignal) => Promise<Array<{
+      title: string;
+      prepare: () => Promise<{ source: Media; details: MediaDetails; track: Pick<CatalogTrack, "title" | "artist"> } | null>;
+    }>>,
+  ) {
+    if (busy || adding || batch.current) return;
+    if (!destination.trim()) {
+      report(new Error("Choisissez un dossier de destination avant de télécharger la liste."));
+      return;
+    }
+    const controller = new AbortController();
+    batch.current = controller;
+    setAdding(true);
+    setBatchStatus(totalLabel);
+    let count = 0;
+    let skipped = 0;
+    let errors = 0;
+    const unmatched: string[] = [];
+    try {
+      const items = await resolveItems(controller.signal);
+      for (const [index, item] of items.entries()) {
+        if (controller.signal.aborted) break;
+        setBatchStatus(`Préparation ${index + 1}/${items.length} · ${item.title}`);
+        try {
+          const choice = await item.prepare();
+          if (controller.signal.aborted) break;
+          if (!choice) {
+            unmatched.push(item.title);
+            continue;
+          }
+          await addResolved(choice.source, choice.track, choice.details);
+          count++;
+        } catch (error) {
+          if (controller.signal.aborted) break;
+          if (typeof error === "object" && error !== null && "code" in error &&
+            (error.code === "ALREADY_DOWNLOADED" || error.code === "DUPLICATE")) {
+            skipped++;
+          } else {
+            errors++;
+          }
+        }
+      }
+      if (batch.current) await onEnqueued(count, skipped, { unmatched, errors, cancelled: controller.signal.aborted });
+    } catch (error) {
+      if (!controller.signal.aborted) report(error);
+    } finally {
+      if (batch.current === controller) {
+        batch.current = null;
+        setBatchStatus("");
+        setAdding(false);
+      }
+    }
+  }
+  async function downloadCatalog(catalog: Catalog, tracks: CatalogTrack[]) {
+    await runBatch("Préparation du catalogue…", async (signal) => {
+      if (prepare && !signal.aborted) await prepare();
+      const playlist = catalog.tracks.length > 1 ? { id: catalog.url, title: catalog.title } : undefined;
+      return tracks.map((track) => ({
+        title: track.title,
+        async prepare() {
+          const source = await native.resolveMusic(track);
+          return source ? {
+            source,
+            track,
+            details: { creator: track.artist, duration: source.duration, playlist },
+          } : null;
+        },
+      }));
+    });
+  }
+  async function downloadPlaylist(list: Media) {
+    await runBatch("Chargement de la liste complète…", async (signal) => {
+      const entries = [...list.entries];
+      let next = list.nextStart;
+      while (next && !signal.aborted) {
+        const page = await native.analyze(list.url, next);
+        if (!page.isPlaylist || page.id !== list.id || (page.nextStart && page.nextStart <= next)) {
+          throw new Error("La playlist a changé. Relancez son analyse.");
+        }
+        entries.push(...page.entries);
+        next = page.nextStart;
+      }
+      const playlist = { id: list.url, title: list.title };
+      return [...new Map(entries.map((entry) => [selectedKey(entry), entry])).values()]
+        .map((entry) => ({
+          title: entry.title,
+          async prepare() {
+            const fallback = { ...list, url: entry.url, music: undefined };
+            const item = tagsApply ? await native.analyze(entry.url).catch(() => fallback) : fallback;
+            const source = item.isPlaylist ? fallback : item;
+            const track = { title: source.music?.track || entry.title, artist: source.music?.artist || entry.creator || null };
+            return { source, track, details: { creator: track.artist, duration: entry.duration, playlist } };
+          },
+        }));
+    });
   }
   /** "ask" stops on existing files; "skip" leaves them out; "allow" saves them again. */
   async function enqueue(choice: "ask" | "skip" | "allow") {
@@ -757,7 +915,7 @@ function Home({
           </p>
         )}
         <div className="link-panel-footer">
-          <span id="url-help">YouTube, Vimeo, Wikimedia et Archive.org</span>
+          <span id="url-help">YouTube, SoundCloud, Vimeo, Wikimedia, Archive.org. Catalogues Spotify et Deezer.</span>
           {desktop && (
             <button
               type="button"
@@ -788,6 +946,26 @@ function Home({
           </p>
         )}
       </form>
+      {batchStatus && (
+        <div className="result-footer">
+          <p role="status">{batchStatus}</p>
+          <button type="button" className="secondary" onClick={stopBatch}>Arrêter la préparation</button>
+        </div>
+      )}
+      {catalogs.map((catalog) => (
+        <MusicCatalog
+          key={catalog.url}
+          catalog={catalog}
+          busy={busy || adding}
+          canDownload={kind === "audio"}
+          onDownload={(tracks) => void downloadCatalog(catalog, tracks)}
+          search={async (query) => {
+            await prepare?.();
+            return native.searchMusic(query);
+          }}
+          onAnalyze={(choices) => void analyzeLinks([...choices.keys()], choices)}
+        />
+      ))}
       <section className="output-section" aria-labelledby="output-title">
         <div className="section-title">
           <h2 id="output-title">Options de sortie</h2>
@@ -1005,6 +1183,9 @@ function Home({
               <p className="playlist-name" key={m.url}>
                 <ListMusic size={17} />
                 {m.title} · {m.entries.length} éléments accessibles
+                <button className="text-button" disabled={busy || adding} onClick={() => void downloadPlaylist(m)}>
+                  Télécharger la liste entière
+                </button>
                 {m.nextStart && (
                   <button
                     className="text-button"
@@ -2001,7 +2182,7 @@ function About({ tools }: { tools: ToolInfo[] }) {
       <p className="about-subtitle">
         Votre atelier multimédia, sur votre ordinateur.
       </p>
-      <span className="version-label">Version 0.1.0 · En développement</span>
+      <span className="version-label">Version {version}</span>
       <section>
         <h2>Gratuit, sans contrepartie.</h2>
         <p>

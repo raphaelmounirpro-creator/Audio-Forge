@@ -4,6 +4,109 @@ use std::{path::PathBuf, time::Duration};
 
 #[tokio::test]
 #[cfg(windows)]
+#[ignore = "lit les catalogues publics et télécharge automatiquement une source de Skyward sous CC BY 4.0"]
+async fn network_music_catalogs_and_source_search() {
+    use audioforge_lib::{
+        catalog, music_match,
+        domain::{Settings, Status, TrackTags},
+        queue::Queue,
+        storage::Storage,
+    };
+
+    let tools = Tools::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+    let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+    let spotify = catalog::import("https://open.spotify.com/album/7o6CmwqbQ4epcwULBagSaM", &mut cancel).await.unwrap();
+    let track = spotify.tracks.iter().find(|track| track.title == "Skyward").unwrap();
+    let deezer = catalog::import("https://www.deezer.com/fr/album/302127", &mut cancel).await.unwrap();
+    assert!(deezer.tracks.iter().any(|track| track.title == "One More Time"));
+    // Official upload of Skyward by Scott Buckley under CC BY 4.0.
+    let picked = music_match::resolve(&tools, track, &mut cancel).await.unwrap().expect("source CC-BY 4.0 attendue");
+    eprintln!("Source retenue : {}", picked.url);
+    assert!([
+        "https://music.youtube.com/watch?v=vf91RaIKn_w",
+        "https://www.youtube.com/watch?v=3YrKrmI3f3M",
+        "https://soundcloud.com/scottbuckley/skyward",
+    ].contains(&picked.url.as_str()));
+    let cover = picked.music.thumbnail.expect("pochette fournie par la source");
+    let profile = tempfile::tempdir().unwrap();
+    let chosen = profile.path().join("Titres");
+    std::fs::create_dir(&chosen).unwrap();
+    let queue = Queue::new(
+        Storage::open(&profile.path().join("tasks.sqlite")).unwrap(),
+        tools,
+        Settings {
+            destination: profile.path().display().to_string(),
+            audio_format: "mp3".into(),
+            video_format: "mp4".into(),
+            mp3_bitrate: 192,
+            concurrency: 1,
+            metadata: true,
+        },
+        |_| {},
+    ).unwrap();
+    let task = queue.enqueue(DownloadRequest {
+        url: picked.url.clone(),
+        title: track.title.clone(),
+        kind: "audio".into(),
+        format: "mp3".into(),
+        quality: 0,
+        bitrate: 192,
+        destination: chosen.display().to_string(),
+        metadata: true,
+        tags: Some(TrackTags {
+            title: track.title.clone(), artist: track.artist.clone(),
+            cover: Some(audioforge_lib::domain::Cover::Thumbnail { url: cover }),
+        }),
+    }, false).unwrap();
+    queue.start();
+    let result = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let task = queue.tasks().unwrap().remove(0);
+            if task.status.terminal() {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await.expect("la file doit finir le téléchargement");
+    assert_eq!(result.status, Status::Completed, "{:?}", result.error);
+    let path = queue.path(&task.id).unwrap();
+    assert_eq!(path.parent(), Some(std::fs::canonicalize(chosen).unwrap().as_path()));
+    assert_eq!(path.extension().unwrap(), "mp3");
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.iter().take(262144).copied().collect::<Vec<_>>().windows(4).any(|bytes| bytes == b"APIC"));
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "télécharge un titre de Scott Buckley sous CC-BY 4.0 et analyse une playlist publique"]
+async fn network_soundcloud_public_track_and_playlist_are_recognized() {
+    let tools = Tools::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+    let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+    let track = engine::analyze(&tools, "https://soundcloud.com/scottbuckley/skyward", 1, &mut cancel).await.unwrap();
+    assert!(track.title.contains("Skyward"));
+    assert!(track.formats.iter().any(|format| format.audio));
+    let output = tempfile::tempdir().unwrap();
+    let request = DownloadRequest {
+        url: track.url,
+        title: track.title,
+        kind: "audio".into(),
+        format: "mp3".into(),
+        quality: 0,
+        bitrate: 192,
+        destination: output.path().display().to_string(),
+        metadata: true,
+        tags: None,
+    };
+    let downloaded = engine::download(&tools, &request, output.path(), &mut cancel, |_| {}).await.unwrap();
+    let audio = engine::convert(&tools, &downloaded, &request, output.path(), &mut cancel).await.unwrap();
+    engine::validate_output(&tools, &audio, &request, &mut cancel).await.unwrap();
+    let playlist = engine::analyze(&tools, "https://soundcloud.com/pro-tunes/sets/ambient-music-playlist", 1, &mut cancel).await.unwrap();
+    assert!(playlist.is_playlist);
+    assert!(!playlist.entries.is_empty(), "la playlist doit fournir des liens publics utilisables");
+}
+
+#[tokio::test]
+#[cfg(windows)]
 #[ignore = "télécharge les composants verrouillés dans un profil temporaire vierge"]
 async fn network_fresh_profile_installs_all_verified_tools() {
     use audioforge_lib::install::{curl_fetch, install, sources};
