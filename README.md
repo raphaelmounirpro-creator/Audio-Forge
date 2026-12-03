@@ -1,6 +1,8 @@
 # AudioForge
 
-[![Installateur Windows x64 — Disponibilité](https://img.shields.io/badge/Installateur_Windows_x64-Disponibilit%C3%A9-2563EB?style=for-the-badge)](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases)
+[**Télécharger le code source (ZIP)**](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/feat/sans-binaires-externes.zip)
+
+**Installateur Windows x64 en préparation.** Le ZIP contient les sources pour compiler AudioForge. Voir [l’état de l’installateur Windows](docs/distribution/README.md).
 
 Application Windows 10/11 x64 en français pour télécharger des contenus autorisés et convertir leurs pistes audio. Fonctionnement local, sans compte, abonnement, publicité, télémétrie ni API payante.
 

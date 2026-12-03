@@ -3,7 +3,7 @@
   "published": false,
   "licenseApplied": true,
   "files": 135,
-  "totalBytes": 3571716,
+  "totalBytes": 3571632,
   "findings": [],
   "manifest": [
     {
@@ -138,8 +138,8 @@
     },
     {
       "file": "README.md",
-      "bytes": 7659,
-      "sha256": "333c387ad2d39862fc167fefb4ccef4413b54c6ae463ac195fdb6aca0c15e0d0"
+      "bytes": 7575,
+      "sha256": "0120737d0113b3d24b576128c0956a0597de8bfc9d3e50e70cf2e87779fe7350"
     },
     {
       "file": "scripts/bundle-policy.mjs",
