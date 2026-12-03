@@ -4,9 +4,9 @@ Application Windows 10/11 x64 en français pour récupérer des contenus audio e
 
 ## Téléchargement
 
-[![Installateur Windows x64 — Disponibilité](https://img.shields.io/badge/Installateur_Windows_x64-Disponibilit%C3%A9-2563EB?style=for-the-badge)](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases)
+[**Télécharger le code source (ZIP)**](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/feat/sans-binaires-externes.zip)
 
-L’installateur NSIS x64 a été compilé. La [préparation de la release 0.1.0](docs/distribution/README.md) indique les vérifications qui restent avant sa publication sur GitHub Releases.
+**Installateur Windows x64 en préparation.** Le ZIP contient les sources pour compiler AudioForge. Voir [l’état de l’installateur Windows](docs/distribution/README.md).
 
 ## But du projet
 
