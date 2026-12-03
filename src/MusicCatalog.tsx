@@ -1,8 +1,10 @@
 import { useId, useState } from "react";
 import { ListMusic, Search } from "lucide-react";
 import { errorMessage } from "./services/native";
+import { SpotifyPlaylistCompletion } from "./SpotifyPlaylistCompletion";
 import type {
   CatalogTrack,
+  CatalogProblem,
   MusicCatalog as Catalog,
   PlaylistEntry,
 } from "./types";
@@ -12,18 +14,22 @@ type Choice = { source: PlaylistEntry; track: CatalogTrack };
 
 export function MusicCatalog({
   catalog,
+  problems,
   search,
   busy,
   canDownload,
   onDownload,
   onAnalyze,
+  onComplete,
 }: {
   catalog: Catalog;
+  problems: CatalogProblem[];
   search: (query: string) => Promise<PlaylistEntry[]>;
   busy: boolean;
   canDownload: boolean;
   onDownload: (tracks: CatalogTrack[]) => void;
   onAnalyze: (choices: Map<string, CatalogTrack>) => void;
+  onComplete: (catalog: Catalog) => void;
 }) {
   const heading = useId();
   const [index, setIndex] = useState(0);
@@ -34,13 +40,11 @@ export function MusicCatalog({
   const track = catalog.tracks[index];
   if (!track) return null;
 
-  async function findSources() {
+  async function findSources(current: CatalogTrack) {
     setSearching(true);
     setError("");
     setResults(null);
     try {
-      const current = catalog.tracks[index];
-      if (!current) return;
       const query = [current.artist, current.title].filter(Boolean).join(" ");
       setResults(await search(Array.from(query).slice(0, 200).join("")));
     } catch (reason) {
@@ -74,8 +78,53 @@ export function MusicCatalog({
           Ouvrir le catalogue
         </a>
       </div>
+      {problems.length > 0 && (
+        <details>
+          <summary>{plural(problems.length, "titre à vérifier", "titres à vérifier")}</summary>
+          <div className="library-toolbar">
+            <button type="button" className="secondary" disabled={!canDownload || busy || searching}
+              onClick={() => onDownload(problems.map(({ track }) => track))}>
+              Réessayer les titres restants
+            </button>
+          </div>
+          <ul>
+            {problems.map(({ track, message }) => (
+              <li key={track.url}>
+                <strong>{track.title}</strong><span> · {message}</span>{" "}
+                <button type="button" className="secondary" disabled={busy || searching}
+                  aria-label={`Rechercher une source pour ${track.title}`}
+                  onClick={() => {
+                    const position = catalog.tracks.findIndex((entry) => entry.url === track.url);
+                    if (position < 0) return;
+                    setIndex(position);
+                    void findSources(track);
+                  }}>
+                  Rechercher une source
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {catalog.partial && (
-        <p className="hint">Le service a renvoyé une partie des titres.</p>
+        <p className="hint">{catalog.totalTracks === undefined
+          ? `${catalog.tracks.length} titres importés. Le service n’a pas confirmé le total.`
+          : `${catalog.tracks.length} titres importés sur ${catalog.totalTracks}.`}</p>
+      )}
+      {!catalog.partial && catalog.totalTracks !== undefined && (
+        <p className="hint">{plural(catalog.tracks.length, "titre importé", "titres importés")}</p>
+      )}
+      {catalog.partial && catalog.url.startsWith("https://open.spotify.com/playlist/") && (
+        <SpotifyPlaylistCompletion catalog={catalog} disabled={busy || searching}
+          onComplete={(completed) => {
+            if (completed.tracks.length !== catalog.tracks.length) {
+              setIndex(0);
+              setChoices(new Map());
+              setResults(null);
+              setError("");
+            }
+            onComplete(completed);
+          }} />
       )}
       <div className="library-toolbar">
         <button type="button" className="primary" disabled={!canDownload || busy || searching}
@@ -121,7 +170,7 @@ export function MusicCatalog({
           type="button"
           className="secondary"
           disabled={searching || busy}
-          onClick={() => void findSources()}
+          onClick={() => void findSources(track)}
         >
           <Search size={18} aria-hidden="true" />
           {searching ? "Recherche en cours…" : "Chercher des sources YouTube"}

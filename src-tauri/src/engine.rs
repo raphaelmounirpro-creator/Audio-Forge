@@ -664,7 +664,7 @@ async fn inspect(
             MediaDetails {
                 duration,
                 creator,
-                playlist: None,
+                ..MediaDetails::default()
             },
         )),
         _ => Err(AppError::new(

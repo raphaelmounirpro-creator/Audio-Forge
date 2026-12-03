@@ -253,7 +253,7 @@ async fn flac(file: &mut File, length: u64) -> Option<MediaDetails> {
             return Some(MediaDetails {
                 duration,
                 creator: artist,
-                playlist: None,
+                ..MediaDetails::default()
             });
         }
     }
@@ -466,7 +466,7 @@ pub(crate) async fn inspect(path: &Path) -> Option<Inspection> {
                 MediaDetails {
                     duration: Some(info.duration()),
                     creator: tags.artist,
-                    playlist: None,
+                    ..MediaDetails::default()
                 },
             )
         }

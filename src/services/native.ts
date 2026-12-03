@@ -42,6 +42,9 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 export const native = {
   checkUpdate: () => call<string | null>("check_app_update"),
   installUpdate: (version: string) => call<void>("install_app_update", { version }),
+  waitForQueueSpace: () => call<boolean>("wait_for_queue_space"),
+  existingCatalogOutputs: (urls: string[], output: OutputOptions) =>
+    call<string[]>("get_existing_catalog_outputs", { urls, output }),
   tasks: () => call<Task[]>("get_tasks"),
   settings: () => call<Settings>("get_settings"),
   tools: () => call<ToolInfo[]>("get_tools"),

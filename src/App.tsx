@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import type {
   CatalogTrack,
+  CatalogProblem,
   DownloadRequest,
   ExistingFile,
   Media,
@@ -104,9 +105,34 @@ type BatchResult = {
   firstError?: string;
   cancelled: boolean;
 };
+type BatchActivity = { status: string; stop: () => void };
+
+async function waitForQueueSpace(signal: AbortSignal): Promise<boolean> {
+  let stop = () => {};
+  const cancelled = new Promise<false>((resolve) => { stop = () => resolve(false); });
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    while (!signal.aborted) {
+      if (await Promise.race([native.waitForQueueSpace(), cancelled])) return true;
+    }
+    return false;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+function BatchProgress({ status, stop }: BatchActivity) {
+  return (
+    <div className="result-footer">
+      <p role="status">{status}</p>
+      <button type="button" className="secondary" onClick={stop}>Arrêter la préparation</button>
+    </div>
+  );
+}
 
 export function App() {
   const [page, setPage] = useState<Page>("home");
+  const [batchActivity, setBatchActivity] = useState<BatchActivity | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [settings, setSettings] = useState(defaultSettings);
   const [tools, setTools] = useState<ToolInfo[] | null>(desktop ? null : []);
@@ -267,7 +293,8 @@ export function App() {
           </span>
         </header>
         <main id="content" tabIndex={-1}>
-          <AppUpdate showControls={page === "about"} busy={active > 0 || installing} />
+          <AppUpdate showControls={page === "about"} busy={active > 0 || installing || batchActivity !== null} />
+          {page !== "home" && batchActivity && <BatchProgress {...batchActivity} />}
           {!desktop && (
             <div className="preview-banner">
               <Info size={18} />
@@ -313,11 +340,12 @@ export function App() {
                   running={installing}
                 />
               )}
-              {page === "home" && (
+              <div hidden={page !== "home"}>
                 <Home
                   settings={settings}
                   report={report}
                   prepare={missingTools ? prepareTools : undefined}
+                  onBatchActivity={setBatchActivity}
                   onEnqueued={async (count, skipped, batch) => {
                     await refresh();
                     const ignored = skipped
@@ -337,10 +365,12 @@ export function App() {
                       text: main + omitted + errors + cancelled,
                       error: Boolean(batch?.errors),
                     });
-                    if (count && !omitted && !errors && !cancelled) setPage("downloads");
+                    if (count && !omitted && !errors && !cancelled) {
+                      setPage((current) => current === "home" ? "downloads" : current);
+                    }
                   }}
                 />
-              )}
+              </div>
               {(page === "downloads" || page === "history") && (
                 <TaskList
                   key={page}
@@ -396,15 +426,18 @@ function Home({
   report,
   prepare,
   onEnqueued,
+  onBatchActivity,
 }: {
   settings: Settings;
   report: (e: unknown) => void;
   prepare?: (() => Promise<void>) | undefined;
   onEnqueued: (count: number, skipped: number, batch?: BatchResult) => Promise<void>;
+  onBatchActivity: (activity: BatchActivity | null) => void;
 }) {
   const [input, setInput] = useState("");
   const [media, setMedia] = useState<Media[]>([]);
   const [catalogs, setCatalogs] = useState<Catalog[]>([]);
+  const [catalogProblems, setCatalogProblems] = useState<Record<string, CatalogProblem[]>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [existing, setExisting] = useState<ExistingFile[]>([]);
   const [confirming, setConfirming] = useState(false);
@@ -427,6 +460,13 @@ function Home({
   /** MP3 tags of each analysed single media, by link. */
   const [drafts, setDrafts] = useState<Record<string, TagDraft>>({});
   const tagsApply = kind === "audio" && format === "mp3";
+  useEffect(() => {
+    setKind("audio");
+    setFormat(settings.audioFormat);
+    setBitrate(settings.mp3Bitrate);
+    setDestination(settings.destination);
+    setMetadata(settings.metadata);
+  }, [settings.audioFormat, settings.mp3Bitrate, settings.destination, settings.metadata]);
   useEffect(() => () => {
     if (batch.current) {
       batch.current.abort();
@@ -606,7 +646,10 @@ function Home({
     copiesOf(e.url).some((f) => outputKey(f.request) === output),
   );
   function clearResults(keepCatalogs = false) {
-    if (!keepCatalogs) setCatalogs([]);
+    if (!keepCatalogs) {
+      setCatalogs([]);
+      setCatalogProblems({});
+    }
     setMedia([]);
     setDrafts({});
     setSelected(new Set());
@@ -729,9 +772,13 @@ function Home({
       setAnalysis("");
     }
   }
-  function stopBatch() {
+  const stopBatch = useCallback(() => {
     batch.current?.abort();
     void native.cancelMusicResolution().catch(report);
+  }, [report]);
+  function showBatchStatus(status: string) {
+    setBatchStatus(status);
+    onBatchActivity(status ? { status, stop: stopBatch } : null);
   }
   function addResolved(source: Media, track: Pick<CatalogTrack, "title" | "artist">, details: MediaDetails) {
     const cover = source.music?.thumbnail;
@@ -750,8 +797,10 @@ function Home({
     totalLabel: string,
     resolveItems: (signal: AbortSignal) => Promise<Array<{
       title: string;
+      alreadyAvailable?: boolean;
       prepare: () => Promise<{ source: Media; details: MediaDetails; track: Pick<CatalogTrack, "title" | "artist"> } | null>;
     }>>,
+    onItem?: (index: number, message?: string) => void,
   ) {
     if (busy || adding || batch.current) return;
     if (!destination.trim()) {
@@ -761,7 +810,7 @@ function Home({
     const controller = new AbortController();
     batch.current = controller;
     setAdding(true);
-    setBatchStatus(totalLabel);
+    showBatchStatus(totalLabel);
     let count = 0;
     let skipped = 0;
     let errors = 0;
@@ -771,24 +820,46 @@ function Home({
       const items = await resolveItems(controller.signal);
       for (const [index, item] of items.entries()) {
         if (controller.signal.aborted) break;
-        setBatchStatus(`Préparation ${index + 1}/${items.length} · ${item.title}`);
+        if (item.alreadyAvailable) {
+          skipped++;
+          onItem?.(index);
+          continue;
+        }
+        const progress = `${index + 1}/${items.length} · ${item.title}`;
+        showBatchStatus(`Préparation ${progress}`);
         try {
           const choice = await item.prepare();
           if (controller.signal.aborted) break;
           if (!choice) {
             unmatched.push(item.title);
+            onItem?.(index, "Sans source fiable");
             continue;
           }
-          await addResolved(choice.source, choice.track, choice.details);
-          count++;
+          while (!controller.signal.aborted) {
+            try {
+              await addResolved(choice.source, choice.track, choice.details);
+              count++;
+              onItem?.(index);
+              break;
+            } catch (error) {
+              if (!error || typeof error !== "object" || !("code" in error) || error.code !== "QUEUE_FULL") {
+                throw error;
+              }
+              showBatchStatus(`File pleine · En attente d’une place · ${progress}`);
+              if (!(await waitForQueueSpace(controller.signal))) break;
+            }
+          }
         } catch (error) {
           if (controller.signal.aborted) break;
           if (typeof error === "object" && error !== null && "code" in error &&
             (error.code === "ALREADY_DOWNLOADED" || error.code === "DUPLICATE")) {
             skipped++;
+            onItem?.(index);
           } else {
             errors++;
-            firstError ??= `${item.title} — ${errorMessage(error)}`;
+            const message = errorMessage(error);
+            firstError ??= `${item.title} — ${message}`;
+            onItem?.(index, message);
           }
         }
       }
@@ -802,26 +873,40 @@ function Home({
     } finally {
       if (batch.current === controller) {
         batch.current = null;
-        setBatchStatus("");
+        showBatchStatus("");
         setAdding(false);
       }
     }
   }
   async function downloadCatalog(catalog: Catalog, tracks: CatalogTrack[]) {
+    const outcomes = new Map<string, CatalogProblem | null>();
     await runBatch("Préparation du catalogue…", async (signal) => {
-      if (prepare && !signal.aborted) await prepare();
+      const completed = new Set(await native.existingCatalogOutputs(tracks.map((track) => track.url), outputOptions));
+      if (prepare && !signal.aborted && tracks.some((track) => !completed.has(track.url))) await prepare();
       const playlist = catalog.tracks.length > 1 ? { id: catalog.url, title: catalog.title } : undefined;
       return tracks.map((track) => ({
         title: track.title,
+        alreadyAvailable: completed.has(track.url),
         async prepare() {
           const source = await native.resolveMusic(track);
           return source ? {
             source,
             track,
-            details: { creator: track.artist, duration: source.duration, playlist },
+            details: { creator: track.artist, duration: source.duration, playlist, catalogTrack: track.url },
           } : null;
         },
       }));
+    }, (index, message) => {
+      const track = tracks[index];
+      if (track) outcomes.set(track.url, message ? { track, message } : null);
+    });
+    if (outcomes.size) setCatalogProblems((previous) => {
+      const current = new Map((previous[catalog.url] ?? []).map((problem) => [problem.track.url, problem]));
+      for (const [url, problem] of outcomes) {
+        if (problem) current.set(url, problem);
+        else current.delete(url);
+      }
+      return { ...previous, [catalog.url]: [...current.values()] };
     });
   }
   async function downloadPlaylist(list: Media) {
@@ -973,19 +1058,17 @@ function Home({
           </p>
         )}
       </form>
-      {batchStatus && (
-        <div className="result-footer">
-          <p role="status">{batchStatus}</p>
-          <button type="button" className="secondary" onClick={stopBatch}>Arrêter la préparation</button>
-        </div>
-      )}
+      {batchStatus && <BatchProgress status={batchStatus} stop={stopBatch} />}
       {catalogs.map((catalog) => (
         <MusicCatalog
           key={catalog.url}
           catalog={catalog}
+          problems={catalogProblems[catalog.url] ?? []}
           busy={busy || adding}
           canDownload={kind === "audio"}
           onDownload={(tracks) => void downloadCatalog(catalog, tracks)}
+          onComplete={(completed) => setCatalogs((old) =>
+            old.map((entry) => entry.url === completed.url ? completed : entry))}
           search={async (query) => {
             await prepare?.();
             return native.searchMusic(query);

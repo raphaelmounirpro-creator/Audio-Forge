@@ -4,6 +4,49 @@ use std::{path::PathBuf, time::Duration};
 
 #[tokio::test]
 #[cfg(windows)]
+#[ignore = "diagnostique la recherche de sources publiques et ne télécharge aucun fichier"]
+async fn network_spotify_source_diagnosis() {
+    let url = std::env::var("AUDIOFORGE_SPOTIFY_TEST_PLAYLIST").unwrap();
+    let names = std::env::var("AUDIOFORGE_SPOTIFY_TEST_TRACKS").unwrap();
+    let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+    let mut catalog = audioforge_lib::catalog::import(&url, &mut cancel).await.unwrap();
+    let tools = Tools::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+    let mut tasks = tokio::task::JoinSet::new();
+    for name in names.split('|').take(6) {
+        let index = catalog.tracks.iter().position(|track| track.title.starts_with(name))
+            .unwrap_or_else(|| panic!("Titre attendu : {name}"));
+        let track = catalog.tracks.remove(index);
+        let tools = tools.clone();
+        tasks.spawn(async move {
+            let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+            let result = audioforge_lib::music_match::resolve(&tools, &track, &mut cancel).await;
+            match result {
+                Ok(Some(source)) => eprintln!("{} : {}", track.title, source.url),
+                Ok(None) => eprintln!("{} : aucune source confirmée", track.title),
+                Err(error) => eprintln!("{} : {}", track.title, error.message),
+            }
+        });
+    }
+    while let Some(task) = tasks.join_next().await {
+        task.unwrap();
+    }
+}
+
+#[tokio::test]
+#[cfg(windows)]
+#[ignore = "lit uniquement les métadonnées publiques de la playlist fournie"]
+async fn network_spotify_playlist_reports_public_total() {
+    let url = std::env::var("AUDIOFORGE_SPOTIFY_TEST_PLAYLIST").unwrap();
+    let expected: usize = std::env::var("AUDIOFORGE_SPOTIFY_TEST_TOTAL").unwrap().parse().unwrap();
+    let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+    let catalog = audioforge_lib::catalog::import(&url, &mut cancel).await.unwrap();
+    eprintln!("Spotify : {} titres importés sur {}", catalog.tracks.len(), expected);
+    assert_eq!(catalog.total_tracks, Some(expected));
+    assert_eq!(catalog.partial, catalog.tracks.len() < expected);
+}
+
+#[tokio::test]
+#[cfg(windows)]
 #[ignore = "lit les catalogues publics et télécharge automatiquement une source de Skyward sous CC BY 4.0"]
 async fn network_music_catalogs_and_source_search() {
     use audioforge_lib::{

@@ -144,6 +144,19 @@ fn classify_error(line: &str) -> Option<AppError> {
             "PROCESS_TIMEOUT",
             "La connexion a expiré. Vérifiez le réseau puis réessayez.",
         ))
+    } else if line.contains("sign in to confirm")
+        || line.contains("login required")
+        || line.contains("sign in to view")
+    {
+        Some(AppError::new(
+            "MEDIA_LOGIN_REQUIRED",
+            "La plateforme exige une connexion pour vérifier cette source.",
+        ))
+    } else if line.contains("http error 429") || line.contains("too many requests") {
+        Some(AppError::new(
+            "MEDIA_RATE_LIMITED",
+            "La plateforme limite temporairement les demandes. Réessayez plus tard.",
+        ))
     } else if line.contains("video unavailable") || line.contains("unsupported url") {
         Some(AppError::new(
             "MEDIA_UNAVAILABLE",

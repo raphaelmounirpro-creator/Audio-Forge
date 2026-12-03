@@ -14,21 +14,24 @@ impl Storage {
         conn.execute_batch(include_str!("../migrations/001_initial.sql"))?;
         conn.execute_batch(include_str!("../migrations/002_profiles.sql"))?;
         let store = Self(Mutex::new(conn));
-        for mut task in store.tasks()? {
-            if !task.status.terminal() && task.status != Status::Queued {
-                task.status = Status::Interrupted;
-                task.error =
-                    Some("L'application s'est arrêtée avant la fin. Vous pouvez réessayer.".into());
-                task.error_code = Some("INTERRUPTED".into());
-                store.save_task(&task)?;
-            }
+        for mut task in store.read_tasks(
+            "SELECT payload FROM downloads
+             WHERE json_extract(payload, '$.status') IN ('analyzing', 'downloading', 'processing')",
+        )? {
+            task.status = Status::Interrupted;
+            task.error =
+                Some("L'application s'est arrêtée avant la fin. Vous pouvez réessayer.".into());
+            task.error_code = Some("INTERRUPTED".into());
+            store.save_task(&task)?;
         }
         Ok(store)
     }
     pub fn tasks(&self) -> Result<Vec<Task>> {
+        self.read_tasks("SELECT payload FROM downloads ORDER BY created_at ASC, rowid ASC")
+    }
+    fn read_tasks(&self, sql: &str) -> Result<Vec<Task>> {
         let conn = self.0.lock().map_err(AppError::internal)?;
-        let mut statement =
-            conn.prepare("SELECT payload FROM downloads ORDER BY created_at ASC, rowid ASC")?;
+        let mut statement = conn.prepare(sql)?;
         let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
         let mut tasks = Vec::new();
         for row in rows {

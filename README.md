@@ -24,7 +24,13 @@ Dans **Accueil**, ajoutez un lien public ou importez une liste, puis lancez l’
 
 Collez un lien public de titre, d’album ou de playlist Spotify ou Deezer pour importer le catalogue. Choisissez le dossier et le format audio, puis cliquez sur **Télécharger la liste entière**. AudioForge recherche d’abord sur YouTube Music, puis sur YouTube et enfin sur SoundCloud. Il privilégie la correspondance du titre, de l’artiste et de la durée, puis la source officielle identifiable, la disponibilité d’une pochette et le débit audio annoncé. Le moteur récupère le meilleur flux audio disponible. Les MP3 reçoivent le titre, l’artiste et la pochette de la source lorsqu’elle est disponible.
 
-L’analyse continue titre par titre. Les doublons sont ignorés et les titres dont la source reste incertaine sont signalés pour une sélection manuelle. L’arrêt de la préparation conserve les tâches déjà placées en file. Les playlists YouTube et SoundCloud disposent aussi d’une action **Télécharger la liste entière** qui charge automatiquement les pages restantes. Les catalogues Deezer sont parcourus jusqu’à la fin des pages publiques ou jusqu’à 2 000 entrées. Le catalogue Spotify donne accès aux titres renvoyés par sa page publique. Les réponses partielles identifiées sont signalées.
+L’analyse continue titre par titre. Les doublons sont ignorés et les titres dont la source reste incertaine sont signalés pour une sélection manuelle. L’arrêt de la préparation conserve les tâches déjà placées en file. Les playlists YouTube et SoundCloud disposent aussi d’une action **Télécharger la liste entière** qui charge automatiquement les pages restantes. Les catalogues Deezer sont parcourus jusqu’à la fin des pages publiques ou jusqu’à 2 000 entrées.
+
+L’aperçu public Spotify peut s’arrêter à 100 titres. AudioForge essaie alors de lire jusqu’à 5 000 titres dans le lecteur web public, en arrière-plan, sans connexion à un compte Spotify. Il conserve l’ordre des titres et affiche le nombre importé. Si le lecteur est indisponible ou que des titres restent inaccessibles, **Compléter la playlist Spotify** accepte aussi les liens copiés depuis Spotify pour Windows.
+
+Quand les 500 places de la file sont occupées, la préparation d’une playlist attend une place, puis reprend automatiquement. Vous pouvez consulter les autres écrans ou arrêter la préparation. Gardez AudioForge ouvert jusqu’à la fin de la préparation pour traiter le lot complet.
+
+Après la préparation, ouvrez **Titres à vérifier** pour consulter chaque titre restant et sa raison. Vous pouvez relancer ces titres seuls ou rechercher une source manuellement pour l’un d’eux. AudioForge vérifie toujours la durée et les crédits avant d’accepter une source automatiquement.
 
 Dans **Bibliothèque**, retrouvez les téléchargements et conversions terminés, recherchez par titre, artiste ou playlist d’origine et ouvrez un fichier dans le lecteur associé sous Windows. L’écran utilise l’historique local d’AudioForge et n’indexe pas les dossiers du PC. Un fichier déplacé ou supprimé doit être remis à son emplacement pour être ouvert ou exporté.
 
@@ -99,6 +105,8 @@ La configuration cible NSIS en français avec une installation par utilisateur. 
 WebView2 est configuré avec un bootstrapper téléchargé si nécessaire : une installation sans réseau n'est pas encore prise en charge lorsqu'il manque. Aucune signature payante n'est imposée ; les avertissements liés à une application non signée restent possibles. La distribution publique est à différer jusqu'aux tests natifs et à la revue des licences.
 
 ## Tests
+
+Le [rapport d’audit de performance](docs/AUDIT-PERFORMANCE.md) détaille les optimisations de la version 0.1.7 et les points relevés pour la maintenance.
 
 ```powershell
 npm test

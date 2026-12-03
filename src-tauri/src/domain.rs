@@ -284,6 +284,8 @@ pub struct MediaDetails {
     pub creator: Option<String>,
     pub duration: Option<f64>,
     pub playlist: Option<PlaylistGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_track: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]

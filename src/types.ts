@@ -44,6 +44,7 @@ export interface MediaDetails {
   creator?: string | null;
   duration?: number | null;
   playlist?: { id: string; title: string };
+  catalogTrack?: string;
 }
 export interface Task {
   id: string;
@@ -106,11 +107,16 @@ export interface CatalogTrack {
   duration: number | null;
   url: string;
 }
+export interface CatalogProblem {
+  track: CatalogTrack;
+  message: string;
+}
 export interface MusicCatalog {
   title: string;
   url: string;
   tracks: CatalogTrack[];
   partial: boolean;
+  totalTracks?: number;
 }
 /** Credits from the source; the channel may be a broadcaster. */
 export interface MusicInfo {

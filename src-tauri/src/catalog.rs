@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
 
-const MAX_TRACKS: usize = 2000;
+pub(crate) const MAX_TRACKS: usize = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Provider {
@@ -117,6 +117,10 @@ fn spotify_id(id: &str) -> bool {
 pub(crate) fn is_catalog_link(input: &str) -> bool {
     Link::parse(input).is_ok()
 }
+pub(crate) fn track_identity(input: &str) -> Option<String> {
+    let link = Link::parse(input).ok()?;
+    (link.kind == Kind::Track).then(|| link.public_url())
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +129,8 @@ pub struct Catalog {
     pub url: String,
     pub tracks: Vec<CatalogTrack>,
     pub partial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tracks: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,7 +167,20 @@ pub async fn import(input: &str, cancel: &mut watch::Receiver<bool>) -> Result<C
                             2 * 1024 * 1024,
                         )?;
                         let text = std::str::from_utf8(&bytes).map_err(|_| unavailable())?;
-                        spotify_catalog(&link, text)
+                        let mut catalog = spotify_catalog(&link, text)?;
+                        if link.kind == Kind::Playlist {
+                            let page = Url::parse(&link.public_url()).map_err(AppError::internal)?;
+                            let count = client
+                                .read(&page, &["open.spotify.com"], "text/html", 2 * 1024 * 1024)
+                                .ok()
+                                .and_then(|bytes| spotify_playlist_count(&link, &bytes));
+                            client.check_cancel()?;
+                            catalog.partial |= count.map_or(catalog.tracks.len() >= 100, |total| {
+                                total != catalog.tracks.len()
+                            });
+                            catalog.total_tracks = count.filter(|total| *total >= catalog.tracks.len());
+                        }
+                        Ok(catalog)
                     }
                     Provider::Deezer => {
                         let endpoint = Url::parse(&format!("https://api.deezer.com/{path}"))
@@ -228,8 +247,11 @@ pub async fn import(input: &str, cancel: &mut watch::Receiver<bool>) -> Result<C
 }
 
 fn text(value: &Value) -> Option<String> {
+    clean_text(value.as_str()?)
+}
+
+pub(crate) fn clean_text(value: &str) -> Option<String> {
     let text: String = value
-        .as_str()?
         .trim()
         .chars()
         .filter(|ch| !ch.is_control())
@@ -238,12 +260,14 @@ fn text(value: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+#[cfg(all(windows, feature = "desktop"))]
+pub(crate) fn spotify_track_url(path: &str) -> Option<String> {
+    let id = path.strip_prefix("/track/")?;
+    spotify_id(id).then(|| format!("https://open.spotify.com/track/{id}"))
+}
+
 fn spotify_catalog(link: &Link, html: &str) -> Result<Catalog> {
-    let (_, after_id) = html
-        .split_once("id=\"__NEXT_DATA__\"")
-        .ok_or_else(unavailable)?;
-    let (_, after_tag) = after_id.split_once('>').ok_or_else(unavailable)?;
-    let (json, _) = after_tag.split_once("</script>").ok_or_else(unavailable)?;
+    let json = spotify_script(html, "__NEXT_DATA__").ok_or_else(unavailable)?;
     let data: Value = serde_json::from_str(json).map_err(|_| unavailable())?;
     let entity = &data["props"]["pageProps"]["state"]["data"]["entity"];
     let expected_uri = format!("spotify:{}:{}", link.kind.path(), link.id);
@@ -284,6 +308,24 @@ fn spotify_catalog(link: &Link, html: &str) -> Result<Catalog> {
             url: format!("https://open.spotify.com/track/{id}"),
         })
     })
+}
+
+fn spotify_script<'a>(html: &'a str, id: &str) -> Option<&'a str> {
+    let (_, after_id) = html.split_once(&format!("id=\"{id}\""))?;
+    let (_, after_tag) = after_id.split_once('>')?;
+    let (content, _) = after_tag.split_once("</script>")?;
+    Some(content.trim())
+}
+
+fn spotify_playlist_count(link: &Link, page: &[u8]) -> Option<usize> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let encoded = spotify_script(std::str::from_utf8(page).ok()?, "initialState")?;
+    let data: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
+    let key = format!("spotify:playlist:{}", link.id);
+    data["entities"]["items"][key]["content"]["totalCount"]
+        .as_u64()?
+        .try_into()
+        .ok()
 }
 
 fn deezer_catalog(link: &Link, data: &Value) -> Result<Catalog> {
@@ -333,12 +375,27 @@ fn build_catalog(
         url: link.public_url(),
         tracks,
         partial,
+        total_tracks: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotify_reads_the_total_for_the_requested_playlist_only() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let link = Link::parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M").unwrap();
+        let payload = br#"{"entities":{"items":{"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M":{"content":{"totalCount":168,"pagingInfo":{"nextOffset":30}}}}}}"#;
+        let html = format!(
+            "<script id=\"initialState\" type=\"text/plain\">{}</script>",
+            STANDARD.encode(payload)
+        );
+        assert_eq!(spotify_playlist_count(&link, html.as_bytes()), Some(168));
+        let other = Link::parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5N").unwrap();
+        assert_eq!(spotify_playlist_count(&other, html.as_bytes()), None);
+    }
 
     #[test]
     fn catalog_addresses_cannot_be_queued_as_audio() {

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 
 :root {
   font-family: Inter, "Segoe UI", sans-serif;

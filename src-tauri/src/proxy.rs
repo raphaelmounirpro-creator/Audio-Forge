@@ -2,7 +2,7 @@
 //! to that exact SocketAddr. Redirects cause new CONNECT checks, not fresh DNS in the engine.
 use crate::{
     error::{AppError, Result},
-    security::public_ip,
+    security::{domain_matches, public_ip},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -22,10 +22,14 @@ impl Drop for NetworkBroker {
 }
 impl NetworkBroker {
     pub async fn start() -> Result<Self> {
+        Self::start_with_hosts(&[]).await
+    }
+
+    pub(crate) async fn start_with_hosts(hosts: &'static [&'static str]) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = format!("http://{}", listener.local_addr()?);
         let (stop, mut rx) = watch::channel(false);
-        let permits = Arc::new(Semaphore::new(12));
+        let permits = Arc::new(Semaphore::new(if hosts.is_empty() { 12 } else { 32 }));
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -38,7 +42,7 @@ impl NetworkBroker {
                             let _permit = permit;
                             tokio::select! {
                                 _ = child_stop.changed() => {},
-                                _ = tokio::time::timeout(Duration::from_secs(3600), tunnel(stream)) => {},
+                                _ = tokio::time::timeout(Duration::from_secs(3600), tunnel(stream, hosts)) => {},
                             }
                         });
                     }
@@ -48,7 +52,7 @@ impl NetworkBroker {
         Ok(Self { address, stop })
     }
 }
-async fn tunnel(mut input: TcpStream) -> Result<()> {
+async fn tunnel(mut input: TcpStream, hosts: &[&str]) -> Result<()> {
     let mut header = Vec::new();
     tokio::time::timeout(Duration::from_secs(10), async {
         while !header.ends_with(b"\r\n\r\n") {
@@ -75,6 +79,10 @@ async fn tunnel(mut input: TcpStream) -> Result<()> {
         return Ok(());
     };
     if host.is_empty() || host.contains(['/', '@', '#', '?']) {
+        return Ok(());
+    }
+    if !hosts.is_empty() && !hosts.iter().any(|base| domain_matches(host, base)) {
+        input.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await?;
         return Ok(());
     }
     let addresses = tokio::time::timeout(Duration::from_secs(10), lookup_host(target))
@@ -115,5 +123,15 @@ mod tests {
             socket.read_to_end(&mut response).await.unwrap();
             assert!(String::from_utf8_lossy(&response).contains("403"));
         }
+    }
+
+    #[tokio::test]
+    async fn scoped_broker_rejects_an_unrelated_public_host() {
+        let broker = NetworkBroker::start_with_hosts(&["spotify.com"]).await.unwrap();
+        let mut socket = TcpStream::connect(broker.address.trim_start_matches("http://")).await.unwrap();
+        socket.write_all(b"CONNECT spotify.com.example.org:443 HTTP/1.1\r\n\r\n").await.unwrap();
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).await.unwrap();
+        assert!(response.starts_with(b"HTTP/1.1 403"));
     }
 }

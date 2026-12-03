@@ -13,6 +13,8 @@ import type {
 const mock = vi.hoisted(() => ({
   checkUpdate: vi.fn(),
   installUpdate: vi.fn(),
+  waitForQueueSpace: vi.fn(),
+  existingCatalogOutputs: vi.fn(),
   tasks: vi.fn(),
   settings: vi.fn(),
   tools: vi.fn(),
@@ -126,6 +128,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   mock.checkUpdate.mockResolvedValue(null);
   mock.installUpdate.mockResolvedValue(undefined);
+  mock.waitForQueueSpace.mockResolvedValue(true);
+  mock.existingCatalogOutputs.mockResolvedValue([]);
   mock.tasks.mockResolvedValue([]);
   mock.settings.mockResolvedValue(settings);
   mock.tools.mockResolvedValue([]);
@@ -217,8 +221,8 @@ describe("parcours natifs avec IPC simulé", () => {
     const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
     mock.importCatalog.mockResolvedValue({
       url, title: "Playlist", partial: false,
-      tracks: ["Premier titre", "Deuxième titre", "Troisième titre"].map((title) => ({
-        url, title, artist: "Artiste", duration: 200,
+      tracks: ["Premier titre", "Deuxième titre", "Troisième titre"].map((title, index) => ({
+        url: `https://open.spotify.com/track/${String(index).padStart(22, "0")}`, title, artist: "Artiste", duration: 200,
       })),
     });
     mock.resolveMusic
@@ -237,6 +241,128 @@ describe("parcours natifs avec IPC simulé", () => {
       expect.objectContaining({ url: media.url, title: "Troisième titre" }),
       false, expect.objectContaining({ playlist: { id: url, title: "Playlist" } }),
     );
+    await user.click(await screen.findByText("2 titres à vérifier"));
+    mock.resolveMusic.mockResolvedValue(media);
+    await user.click(screen.getByRole("button", { name: "Réessayer les titres restants" }));
+    await waitFor(() => expect(mock.resolveMusic).toHaveBeenCalledTimes(5));
+    expect(mock.resolveMusic.mock.calls.slice(3).map(([track]) => track.title))
+      .toEqual(["Premier titre", "Deuxième titre"]);
+    await waitFor(() => expect(screen.queryByText("2 titres à vérifier")).not.toBeInTheDocument());
+  });
+
+  it("complète par collage une playlist Spotify limitée à 100 titres", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const tracks = Array.from({ length: 168 }, (_, i) => ({
+      url: `https://open.spotify.com/track/${String(i).padStart(22, "0")}`,
+      title: `Titre Spotify ${i + 1}`,
+      artist: "Artiste",
+      duration: 200,
+    }));
+    mock.importCatalog.mockImplementation(async (link: string) => ({
+      url: link, title: "Playlist Spotify", partial: link === url, totalTracks: 168,
+      tracks: link === url ? tracks.slice(0, 100) : tracks.filter((track) => track.url === link),
+    }));
+    mock.resolveMusic.mockImplementation(async (track: { url: string }) => ({
+      ...media,
+      url: `https://music.youtube.com/watch?v=${track.url.split("/").at(-1)?.slice(-11)}`,
+    }));
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    expect(await screen.findByText("100 titres importés sur 168.")).toBeVisible();
+    await user.click(screen.getByText("Compléter la playlist Spotify"));
+    await user.click(screen.getByRole("textbox", { name: "Liens des titres copiés depuis Spotify" }));
+    await user.paste(tracks.map((track) => track.url + "?si=partage").join("\n"));
+    await user.click(screen.getByRole("button", { name: "Importer les liens copiés" }));
+    expect(await screen.findByRole("option", { name: "Titre Spotify 168 · Artiste" })).toBeInTheDocument();
+    expect(mock.importCatalog).toHaveBeenCalledTimes(69);
+    await user.click(screen.getByRole("button", { name: "Télécharger la liste entière" }));
+    expect(await screen.findByText("168 tâches ajoutées à la file.")).toBeVisible();
+    expect(mock.enqueue).toHaveBeenCalledTimes(168);
+  });
+
+  it("alimente la file d’une liste de 3 000 titres et reprend après saturation pendant la navigation", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const tracks = Array.from({ length: 3000 }, (_, i) => ({
+      url: `https://open.spotify.com/track/${String(i).padStart(22, "0")}`,
+      title: `Titre ${i + 1}`, artist: "Artiste", duration: 200,
+    }));
+    mock.importCatalog.mockResolvedValue({ url, tracks, title: "Grande playlist", partial: false, totalTracks: 3000 });
+    mock.resolveMusic.mockImplementation(async (track: { url: string }) => ({
+      ...media,
+      url: `https://music.youtube.com/watch?v=${track.url.split("/").at(-1)?.slice(-11)}`,
+    }));
+    const saturated = new Set<number>();
+    let added = 0;
+    mock.enqueue.mockImplementation(async () => {
+      if (added % 500 === 0 && !saturated.has(added)) {
+        saturated.add(added);
+        throw { code: "QUEUE_FULL" };
+      }
+      added += 1;
+      return task("queued");
+    });
+    let openSlot!: (value: boolean) => void;
+    mock.waitForQueueSpace.mockReturnValueOnce(new Promise<boolean>((resolve) => { openSlot = resolve; }));
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    expect(await screen.findByText(/File pleine · En attente d’une place/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Téléchargements" }));
+    expect(screen.getAllByText(/File pleine · En attente d’une place/).filter((node) => !node.closest("[hidden]"))).toHaveLength(1);
+    expect(mock.resolveMusic).toHaveBeenCalledTimes(1);
+    await act(async () => openSlot(true));
+    expect(await screen.findByText("3000 tâches ajoutées à la file.")).toBeVisible();
+    expect(mock.resolveMusic).toHaveBeenCalledTimes(3000);
+    expect(mock.waitForQueueSpace).toHaveBeenCalledTimes(6);
+    expect(mock.enqueue).toHaveBeenCalledTimes(3006);
+  }, 20_000);
+
+  it("ignore 73 fichiers de catalogue avant de lancer les 27 recherches restantes", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const tracks = Array.from({ length: 100 }, (_, i) => ({
+      url: `https://open.spotify.com/track/${String(i).padStart(22, "0")}`,
+      title: `Titre ${i + 1}`, artist: "Artiste", duration: 200,
+    }));
+    mock.importCatalog.mockResolvedValue({ url, tracks, title: "Playlist", partial: false });
+    mock.existingCatalogOutputs.mockResolvedValue(tracks.slice(0, 73).map((track) => track.url));
+    mock.resolveMusic.mockImplementation(async (track: { url: string }) => ({
+      ...media, url: `https://music.youtube.com/watch?v=${track.url.split("/").at(-1)?.slice(-11)}`,
+    }));
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    expect(await screen.findByText("27 tâches ajoutées à la file. 73 fichiers existants ignorés.")).toBeVisible();
+    expect(mock.resolveMusic).toHaveBeenCalledTimes(27);
+    expect(mock.resolveMusic.mock.calls[0][0]).toEqual(tracks[73]);
+    expect(mock.enqueue.mock.calls[0][2]).toEqual(expect.objectContaining({ catalogTrack: tracks[73].url }));
+  });
+
+  it("arrête la préparation pendant l’attente d’une place sans en ajouter ensuite", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    mock.importCatalog.mockResolvedValue({ url, title: "Playlist", partial: false, tracks: [
+      { url: "https://open.spotify.com/track/0000000000000000000000", title: "Premier titre", artist: "Artiste", duration: 200 },
+    ] });
+    mock.resolveMusic.mockResolvedValue(media);
+    mock.enqueue.mockRejectedValueOnce({ code: "QUEUE_FULL" });
+    let openSlot!: (value: boolean) => void;
+    mock.waitForQueueSpace.mockReturnValueOnce(new Promise<boolean>((resolve) => { openSlot = resolve; }));
+    mock.cancelMusicResolution.mockResolvedValue(undefined);
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger le titre" }));
+    await screen.findByText(/File pleine · En attente d’une place/);
+    await user.click(screen.getByRole("button", { name: "Arrêter la préparation" }));
+    expect(await screen.findByText(/Préparation arrêtée/)).toBeVisible();
+    await act(async () => openSlot(true));
+    expect(mock.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it("charge automatiquement les pages restantes d’une playlist vidéo avant de la mettre en file", async () => {

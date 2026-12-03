@@ -78,8 +78,9 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audioforge"
-version = "0.1.2"
+version = "0.1.7"
 dependencies = [
+ "base64 0.23.1",
  "rusqlite",
  "same-file",
  "serde",
@@ -94,6 +95,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "webview2-com",
  "windows-sys 0.61.2",
 ]
 

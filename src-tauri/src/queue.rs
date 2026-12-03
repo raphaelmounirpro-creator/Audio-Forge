@@ -13,11 +13,14 @@ use crate::{
 };
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::sync::{watch, Notify};
+
+const MAX_ACTIVE_TASKS: usize = 500;
 
 pub struct Queue {
     storage: Storage,
@@ -27,6 +30,7 @@ pub struct Queue {
     media_keys: Mutex<HashMap<String, String>>,
     pub tools: Tools,
     notify: Notify,
+    space_available: Notify,
     emit: Box<dyn Fn(&Task) + Send + Sync>,
 }
 impl Queue {
@@ -58,11 +62,28 @@ impl Queue {
             media_keys: Mutex::new(HashMap::new()),
             tools,
             notify: Notify::new(),
+            space_available: Notify::new(),
             emit: Box::new(emit),
         }))
     }
     pub fn tasks(&self) -> Result<Vec<Task>> {
         Ok(self.tasks.lock().map_err(AppError::internal)?.clone())
+    }
+    pub(crate) async fn wait_for_space(&self, timeout: Duration) -> Result<bool> {
+        tokio::time::timeout(timeout, async {
+            loop {
+                let notified = self.space_available.notified();
+                tokio::pin!(notified);
+                // Register before checking the queue to catch a concurrent completion.
+                notified.as_mut().enable();
+                let has_space = self.tasks.lock().map_err(AppError::internal)?
+                    .iter().filter(|task| !task.status.terminal()).count() < MAX_ACTIVE_TASKS;
+                if has_space {
+                    return Ok(true);
+                }
+                notified.await;
+            }
+        }).await.unwrap_or(Ok(false))
     }
     #[cfg(all(windows, feature = "desktop"))]
     pub(crate) fn when_idle<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -125,6 +146,31 @@ impl Queue {
         self.enqueue_task(request, allow_existing, details, None)
     }
 
+    pub(crate) fn existing_catalog_outputs(
+        &self,
+        urls: &[String],
+        output: OutputOptions,
+    ) -> Result<Vec<String>> {
+        if urls.len() > 5_000 {
+            return Err(AppError::new("INVALID_SETTINGS", "Trop de titres à vérifier en une fois."));
+        }
+        let request = output.request(String::new());
+        request.validate()?;
+        let profile = output_profile(&request);
+        let ids: HashSet<_> = urls.iter().filter_map(|url| crate::catalog::track_identity(url)).collect();
+        let candidates: Vec<_> = self.tasks.lock().map_err(AppError::internal)?.iter()
+            .filter(|task| {
+                task.status == Status::Completed
+                    && output_profile(&task.request) == profile
+                    && task.details.catalog_track.as_ref().is_some_and(|id| ids.contains(id))
+            })
+            .cloned()
+            .collect();
+        let found: HashSet<_> = candidates.into_iter().filter(|task| existing_file(task).is_some())
+            .filter_map(|task| task.details.catalog_track).collect();
+        Ok(found.into_iter().collect())
+    }
+
     pub fn enqueue_local(&self, output: OutputOptions, path: &Path) -> Result<Task> {
         let path = security::local_file(path, security::MEDIA_EXTENSIONS)?;
         let title = path
@@ -166,11 +212,14 @@ impl Queue {
             .get(&request.url)
             .cloned()
             .or_else(|| youtube_key(&request.url));
+        let details = checked_details(details);
+        let profile = output_profile(&request);
         let mut tasks = self.tasks.lock().map_err(AppError::internal)?;
-        for t in tasks.iter().filter(|t| {
-            output_profile(&t.request) == output_profile(&request)
+        for t in tasks.iter_mut().filter(|t| {
+            output_profile(&t.request) == profile
                 && t.local_source == local_source
                 && (t.request.url == request.url
+                    || (details.catalog_track.is_some() && details.catalog_track == t.details.catalog_track)
                     || media_key
                         .as_deref()
                         .is_some_and(|key| task_media_key(t).as_deref() == Some(key)))
@@ -182,13 +231,20 @@ impl Queue {
                 ));
             }
             if !allow_existing && t.status == Status::Completed && existing_file(t).is_some() {
+                if t.details.catalog_track.is_none() && details.catalog_track.is_some() {
+                    let mut known = t.clone();
+                    known.details.catalog_track.clone_from(&details.catalog_track);
+                    self.storage.save_task(&known)?;
+                    *t = known;
+                    (self.emit)(t);
+                }
                 return Err(AppError::new(
                     "ALREADY_DOWNLOADED",
                     "Ce média a déjà été téléchargé dans ce format et le fichier existe toujours. Confirmez pour l'enregistrer une nouvelle fois.",
                 ));
             }
         }
-        if tasks.iter().filter(|t| !t.status.terminal()).count() >= 500 {
+        if tasks.iter().filter(|t| !t.status.terminal()).count() >= MAX_ACTIVE_TASKS {
             return Err(AppError::new(
                 "QUEUE_FULL",
                 "La file contient déjà 500 tâches. Attendez avant d'en ajouter.",
@@ -205,7 +261,7 @@ impl Queue {
             error: None,
             created_at: now(),
             media_key,
-            details: checked_details(details),
+            details,
             local_source,
             error_code: None,
             warning: None,
@@ -225,6 +281,7 @@ impl Queue {
             self.storage.save_task(&next)?;
             *task = next;
             (self.emit)(task);
+            self.space_available.notify_waiters();
         } else if !task.status.terminal() {
             if let Some(tx) = self.active.lock().map_err(AppError::internal)?.get(id) {
                 let _ = tx.send(true);
@@ -257,7 +314,7 @@ impl Queue {
             }
             return Ok(());
         }
-        if tasks.iter().filter(|t| !t.status.terminal()).count() >= 500 {
+        if tasks.iter().filter(|t| !t.status.terminal()).count() >= MAX_ACTIVE_TASKS {
             return Err(AppError::new(
                 "QUEUE_FULL",
                 "La file contient déjà 500 tâches.",
@@ -500,9 +557,13 @@ impl Queue {
                 "Transition de tâche invalide.",
             ));
         }
+        let freed_slot = !task.status.terminal() && next.status.terminal();
         self.storage.save_task(&next)?;
         *task = next;
         (self.emit)(task);
+        if freed_slot {
+            self.space_available.notify_waiters();
+        }
         Ok(())
     }
     fn update_download_progress(
@@ -701,6 +762,7 @@ fn checked_details(mut details: MediaDetails) -> MediaDetails {
     details.duration = details
         .duration
         .filter(|duration| duration.is_finite() && *duration >= 0.0);
+    details.catalog_track = details.catalog_track.as_deref().and_then(crate::catalog::track_identity);
     details.playlist = details
         .playlist
         .filter(|group| {
@@ -986,6 +1048,52 @@ mod tests {
     }
     fn code(result: Result<Task>) -> String {
         result.map(|_| String::new()).unwrap_or_else(|e| e.code)
+    }
+
+    #[test]
+    fn catalog_outputs_reuse_a_confirmed_old_file_and_check_its_format_and_presence() {
+        let source = "https://vimeo.com/1";
+        let track = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8";
+        let f = fixture(&[("a", source, "mp3", Status::Completed, true, 1)]);
+        let output = OutputOptions {
+            kind: "audio".into(), format: "mp3".into(), quality: 0, bitrate: 192,
+            destination: f.root.display().to_string(), metadata: true,
+        };
+        let urls = [track.to_owned()];
+        assert!(f.queue.existing_catalog_outputs(&urls, output.clone()).unwrap().is_empty());
+        let details = MediaDetails { catalog_track: Some(track.into()), ..Default::default() };
+        assert_eq!(code(f.queue.enqueue_media(request(source, "mp3", &f.root), false, details.clone())), "ALREADY_DOWNLOADED");
+        assert_eq!(f.queue.storage.tasks().unwrap()[0].details.catalog_track.as_deref(), Some(track));
+        assert_eq!(f.queue.existing_catalog_outputs(&urls, output.clone()).unwrap(), urls);
+        assert_eq!(code(f.queue.enqueue_media(request("https://vimeo.com/2", "mp3", &f.root), false, details)), "ALREADY_DOWNLOADED");
+        assert!(f.queue.existing_catalog_outputs(&urls, OutputOptions { format: "flac".into(), ..output.clone() }).unwrap().is_empty());
+        std::fs::remove_file(f.root.join("Titre [a].mp3")).unwrap();
+        assert!(f.queue.existing_catalog_outputs(&urls, output).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_wakes_waiters_when_a_task_becomes_terminal() {
+        let ids: Vec<_> = (0..MAX_ACTIVE_TASKS).map(|id| id.to_string()).collect();
+        let tasks: Vec<_> = ids.iter().map(|id| (
+            id.as_str(), "https://vimeo.com/1", "mp3", Status::Queued, false, 1,
+        )).collect();
+        let f = fixture(&tasks);
+        assert_eq!(
+            code(f.queue.enqueue(request("https://vimeo.com/2", "mp3", &f.root), false)),
+            "QUEUE_FULL",
+        );
+        assert!(!f.queue.wait_for_space(Duration::from_millis(5)).await.unwrap());
+        let wait = f.queue.wait_for_space(Duration::from_secs(2));
+        tokio::pin!(wait);
+        tokio::select! {
+            biased;
+            _ = &mut wait => panic!("La file pleine doit attendre."),
+            _ = std::future::ready(()) => {}
+        }
+        f.queue.cancel("0").unwrap();
+        assert!(wait.await.unwrap());
+        f.queue.enqueue(request("https://vimeo.com/2", "mp3", &f.root), false).unwrap();
+        assert!(!f.queue.wait_for_space(Duration::from_millis(5)).await.unwrap());
     }
 
     #[test]

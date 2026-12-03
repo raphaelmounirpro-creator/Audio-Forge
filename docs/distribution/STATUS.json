@@ -1,5 +1,5 @@
 {
-  "version": "0.1.2",
+  "version": "0.1.7",
   "reviewedForPublicBinaryDistribution": false,
   "blockers": [
     "Confirmer les droits d’utilisation des outils de compilation et de redistribution du runtime C MSVC pour le binaire du build de publication."

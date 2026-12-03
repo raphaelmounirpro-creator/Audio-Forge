@@ -11,6 +11,8 @@ mod native_media;
 #[cfg(windows)]
 mod net;
 mod playlist;
+#[cfg(all(windows, feature = "desktop"))]
+mod spotify_web;
 pub mod process;
 pub mod proxy;
 pub mod queue;
@@ -128,9 +130,20 @@ mod desktop {
         Ok(media)
     }
     #[tauri::command]
-    async fn import_music_catalog(url: String) -> Result<crate::catalog::Catalog> {
+    async fn import_music_catalog(
+        #[cfg(windows)] app: tauri::AppHandle,
+        #[cfg(windows)] spotify: State<'_, crate::spotify_web::SpotifyReader>,
+        url: String,
+    ) -> Result<crate::catalog::Catalog> {
         let (_tx, mut cancel) = watch::channel(false);
-        crate::catalog::import(&url, &mut cancel).await
+        let catalog = crate::catalog::import(&url, &mut cancel).await?;
+        #[cfg(windows)]
+        let catalog = {
+            let mut catalog = catalog;
+            spotify.complete(&app, &mut catalog).await;
+            catalog
+        };
+        Ok(catalog)
     }
     #[tauri::command]
     async fn search_music(
@@ -177,6 +190,20 @@ mod desktop {
         details: Option<MediaDetails>,
     ) -> Result<Task> {
         queue.enqueue_media(request, allow_existing, details.unwrap_or_default())
+    }
+    #[tauri::command]
+    async fn wait_for_queue_space(queue: State<'_, AppQueue>) -> Result<bool> {
+        queue.wait_for_space(std::time::Duration::from_secs(3)).await
+    }
+    #[tauri::command]
+    async fn get_existing_catalog_outputs(
+        queue: State<'_, AppQueue>,
+        urls: Vec<String>,
+        output: OutputOptions,
+    ) -> Result<Vec<String>> {
+        let queue = queue.inner().clone();
+        tokio::task::spawn_blocking(move || queue.existing_catalog_outputs(&urls, output))
+            .await.map_err(AppError::internal)?
     }
     /// Preview of a video thumbnail, fetched only when the user asks for it.
     #[tauri::command]
@@ -413,9 +440,15 @@ mod desktop {
                 app.manage(MusicResolution::default());
                 #[cfg(windows)]
                 app.manage(crate::updater::UpdateInstallation::default());
+                #[cfg(windows)]
+                app.manage(crate::spotify_web::SpotifyReader::default());
                 Ok(())
             })
-            .invoke_handler(tauri::generate_handler![
+            .invoke_handler(|invoke| {
+                if invoke.message.webview().label() != "main" {
+                    return false;
+                }
+                let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 get_tasks,
                 #[cfg(windows)]
                 crate::updater::check_app_update,
@@ -433,6 +466,8 @@ mod desktop {
                 resolve_music_source,
                 cancel_music_resolution,
                 enqueue_download,
+                wait_for_queue_space,
+                get_existing_catalog_outputs,
                 fetch_thumbnail,
                 choose_cover_image,
                 get_profiles,
@@ -450,7 +485,9 @@ mod desktop {
                 retry_failed_downloads,
                 remove_download,
                 open_download
-            ])
+                ];
+                dispatch(invoke)
+            })
             .run(tauri::generate_context!())
             .expect("Impossible de démarrer AudioForge");
     }
