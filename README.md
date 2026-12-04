@@ -1,11 +1,11 @@
 # AudioForge
 
-Application Windows 10/11 x64 en fran?ais pour convertir des fichiers locaux et t?l?charger des m?dias autoris?s. AudioForge importe aussi les catalogues publics Spotify et Deezer pour rechercher des sources audio correspondantes.
+Application Windows 10/11 x64 en français pour convertir des fichiers locaux et télécharger des médias autorisés. AudioForge importe aussi les catalogues publics Spotify et Deezer pour rechercher des sources audio correspondantes.
 
-## T?l?chargement
+## Téléchargement
 
-- [Versions Windows sur GitHub Releases](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases). Les installateurs publics y seront propos?s apr?s validation de la distribution. [?tat de la distribution](docs/distribution/README.md)
-- [Code source ? jour de la branche principale (ZIP)](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/main.zip). Le ZIP permet de compiler AudioForge.
+- **Installateur Windows 10/11 x64 (.exe)** — publication en attente. [Voir les versions Windows sur GitHub Releases](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases) · [État de la distribution](docs/distribution/README.md)
+- [Télécharger le code source (ZIP)](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/main.zip) pour compiler AudioForge.
 
 ## Voir l'interface
 
