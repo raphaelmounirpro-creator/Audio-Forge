@@ -46,8 +46,8 @@ export const native = {
   checkUpdate: () => call<string | null>("check_app_update"),
   installUpdate: (version: string) => call<void>("install_app_update", { version }),
   waitForQueueSpace: () => call<boolean>("wait_for_queue_space"),
-  existingCatalogOutputs: (urls: string[], output: OutputOptions) =>
-    call<string[]>("get_existing_catalog_outputs", { urls, output }),
+  existingCatalogOutputs: (tracks: CatalogTrack[], output: OutputOptions) =>
+    call<string[]>("get_existing_catalog_outputs", { tracks, output }),
   destinationSpace: (destination: string) =>
     call<number>("get_destination_space", { destination }),
   tasks: () => call<Task[]>("get_tasks"),

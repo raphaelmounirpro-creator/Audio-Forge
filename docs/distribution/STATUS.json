@@ -1,5 +1,5 @@
 {
-  "version": "0.1.8",
+  "version": "0.1.10",
   "reviewedForPublicBinaryDistribution": false,
   "blockers": [
     "Confirmer les droits d’utilisation des outils de compilation et de redistribution du runtime C MSVC pour le binaire du build de publication."
@@ -8,9 +8,9 @@
   "knownSourceReferences": {
     "ffmpeg": "https://github.com/FFmpeg/FFmpeg/commit/946fcce07b",
     "ffmpegDistributor": "https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2",
-    "ytDlp": "https://github.com/yt-dlp/yt-dlp/tree/2026.10.26",
-    "ytDlpSourceTarball": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.tar.gz",
-    "ytDlpBuildRecipe": "https://github.com/yt-dlp/yt-dlp/tree/2026.10.26/.github/workflows",
+    "ytDlp": "https://github.com/yt-dlp/yt-dlp/tree/2026.11.23",
+    "ytDlpSourceTarball": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.tar.gz",
+    "ytDlpBuildRecipe": "https://github.com/yt-dlp/yt-dlp/tree/2026.11.23/.github/workflows",
     "deno": "https://github.com/denoland/deno/tree/v2.9.8"
   }
 }

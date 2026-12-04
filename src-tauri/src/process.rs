@@ -144,6 +144,13 @@ fn classify_error(line: &str) -> Option<AppError> {
             "PROCESS_TIMEOUT",
             "La connexion a expiré. Vérifiez le réseau puis réessayez.",
         ))
+    } else if line.contains("only available to music premium members")
+        || line.contains("only available to youtube premium members")
+    {
+        Some(AppError::new(
+            "MEDIA_PREMIUM_REQUIRED",
+            "Cette publication est réservée aux abonnés YouTube Premium ou Music Premium.",
+        ))
     } else if line.contains("sign in to confirm")
         || line.contains("login required")
         || line.contains("sign in to view")
@@ -210,6 +217,11 @@ async fn bounded_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identifies_music_premium_restrictions() {
+        let error = classify_error("ERROR: [youtube] video: This video is only available to Music Premium members").unwrap();
+        assert_eq!(error.code, "MEDIA_PREMIUM_REQUIRED");
+    }
     #[tokio::test]
     async fn output_limit_applies_before_allocating_whole_line() {
         let mut input = BufReader::new(&b"123456789\n"[..]);

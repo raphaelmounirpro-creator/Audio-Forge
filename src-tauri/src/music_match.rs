@@ -1,5 +1,5 @@
 use crate::{
-    catalog::CatalogTrack,
+    catalog::{self, CatalogTrack},
     domain::{Media, PlaylistEntry},
     engine::{self, MusicSource},
     error::{AppError, Result},
@@ -15,7 +15,6 @@ pub async fn resolve(
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Option<Media>> {
     let title = normalize(&track.title);
-    let artists = artist_names(track.artist.as_deref().unwrap_or(""));
     if title.is_empty()
         || track.title.chars().count() > 300
         || track.title.chars().any(char::is_control)
@@ -32,16 +31,25 @@ pub async fn resolve(
             "Les métadonnées de ce titre ne permettent pas une recherche fiable.",
         ));
     }
+    let recovered;
+    let track = if artist_names(track.artist.as_deref().unwrap_or("")).is_empty() {
+        let url = catalog::track_identity(&track.url).ok_or_else(missing_credit)?;
+        recovered = catalog::import(&url, cancel).await?;
+        recovered.tracks.iter()
+            .find(|candidate| candidate.url == url)
+            .ok_or_else(missing_credit)?
+    } else {
+        track
+    };
+    let title = normalize(&track.title);
+    let artists = artist_names(track.artist.as_deref().unwrap_or(""));
     if artists.is_empty() {
-        return Ok(None);
+        return Err(missing_credit());
     }
-    let query: String = format!("{} {}", artists.join(" "), clean_title(&title, &artists).0)
-        .trim()
-        .chars()
-        .take(200)
-        .collect();
+    let query = search_query(track, &title, &artists);
     let mut visited = HashSet::new();
     let mut search_error = None;
+    let mut analysis_error = None;
     let mut access_error = None;
     let mut analyzed = false;
     for source in [
@@ -52,13 +60,14 @@ pub async fn resolve(
         if *cancel.borrow() {
             return Err(process::cancelled());
         }
-        let results = match engine::search_music_on(tools, &query, source, cancel).await {
+        let results = match engine::search_music_on(tools, &query, source, 12, cancel).await {
             Ok(items) => items,
             Err(error) if *cancel.borrow() => return Err(error),
             Err(error) => {
+                let error = source_error(error, source, false);
                 if matches!(
                     error.code.as_str(),
-                    "MEDIA_LOGIN_REQUIRED" | "MEDIA_RATE_LIMITED"
+                    "MEDIA_LOGIN_REQUIRED" | "MEDIA_RATE_LIMITED" | "MEDIA_PREMIUM_REQUIRED"
                 ) {
                     access_error.get_or_insert(error);
                 } else {
@@ -86,17 +95,25 @@ pub async fn resolve(
                 }
                 _ if *cancel.borrow() => return Err(process::cancelled()),
                 Ok(Err(error)) => {
+                    let error = source_error(error, source, true);
                     if matches!(
                         error.code.as_str(),
-                        "MEDIA_LOGIN_REQUIRED" | "MEDIA_RATE_LIMITED"
+                        "MEDIA_LOGIN_REQUIRED" | "MEDIA_RATE_LIMITED" | "MEDIA_PREMIUM_REQUIRED"
                     ) {
                         access_error.get_or_insert(error);
                     } else {
-                        search_error.get_or_insert(error);
+                        analysis_error.get_or_insert(error);
                     }
                     continue;
                 }
-                _ => continue,
+                Err(_) => {
+                    analysis_error.get_or_insert_with(|| source_error(
+                        AppError::new("PROCESS_TIMEOUT", "La vérification de la source a expiré."),
+                        source,
+                        true,
+                    ));
+                    continue;
+                }
             };
             if let Some(rank) = rank(
                 &media,
@@ -116,11 +133,45 @@ pub async fn resolve(
         return Err(error);
     }
     if !analyzed {
-        if let Some(error) = search_error {
+        if let Some(error) = analysis_error.or(search_error) {
             return Err(error);
         }
     }
     Ok(None)
+}
+
+fn missing_credit() -> AppError {
+    AppError::new(
+        "MISSING_CATALOG_ARTIST",
+        "Le catalogue n’indique pas d’artiste pour confirmer une source.",
+    )
+}
+
+fn search_query(track: &CatalogTrack, title: &str, artists: &[String]) -> String {
+    let first_credit = track.artist.as_deref().unwrap_or("")
+        .split(',').next().unwrap_or("").trim();
+    let (name, edition) = clean_title(title, artists);
+    // Keep the catalogue spelling, accents and edition in the search when possible.
+    // Remove a recognised guest list when it would dominate the query.
+    let query = if title == format!("{name}{}", edition.unwrap_or("")) {
+        format!("{} {first_credit}", track.title.trim())
+    } else {
+        format!("{name}{} {first_credit}", edition.unwrap_or(""))
+    };
+    query.chars().take(200).collect()
+}
+
+fn source_error(error: AppError, source: MusicSource, analyzing: bool) -> AppError {
+    let provider = match source {
+        MusicSource::YoutubeMusic => "YouTube Music",
+        MusicSource::Youtube => "YouTube",
+        MusicSource::SoundCloud => "SoundCloud",
+    };
+    let stage = if analyzing { "Vérification d’une source" } else { "Recherche de titres" };
+    AppError {
+        code: error.code,
+        message: format!("{stage} sur {provider}. {}", error.message),
+    }
 }
 
 fn ordered_candidates<'a>(
@@ -131,15 +182,27 @@ fn ordered_candidates<'a>(
 ) -> Vec<&'a PlaylistEntry> {
     let mut candidates: Vec<_> = results
         .iter()
-        .filter(|item| matches_title(&item.title, title, artists))
+        .filter(|item| {
+            matches_title(&item.title, title, artists)
+                || duration.zip(item.duration).is_some_and(|(expected, actual)| {
+                    (actual - expected).abs() <= duration_limit(expected)
+                        && item.creator.as_deref().is_some_and(|creator| {
+                            let channel = normalize(creator);
+                            channel_credit(&channel, artists)
+                        })
+                })
+        })
         .collect();
-    if let Some(expected) = duration {
-        candidates.sort_by_key(|item| match item.duration {
-            Some(actual) if (actual - expected).abs() <= duration_limit(expected) => 0,
-            None => 1,
-            Some(_) => 2,
-        });
-    }
+    candidates.sort_by_key(|item| {
+        let timing = match (duration, item.duration) {
+            (Some(expected), Some(actual)) => {
+                u8::from((actual - expected).abs() > duration_limit(expected)) * 2
+            }
+            (Some(_), None) => 1,
+            _ => 0,
+        };
+        (timing, !matches_title(&item.title, title, artists))
+    });
     candidates
 }
 
@@ -151,6 +214,7 @@ fn normalize(value: &str) -> String {
     value
         .to_lowercase()
         .chars()
+        .filter(|ch| !matches!(ch, '\u{0300}'..='\u{036f}'))
         .map(|ch| match ch {
             'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
@@ -187,11 +251,16 @@ fn strip_presentation(value: &str) -> &str {
         " official video",
         " official audio",
         " video officielle",
+        " clip officiel hd",
         " audio officiel",
         " clip officiel",
         " visualizer officiel",
         " official visualizer",
         " official lyric video",
+        " lyric video officiel",
+        " official video hd",
+        " official audio hd",
+        " official clip",
         " lyrics",
         " lyric video",
         " cc by 4 0",
@@ -200,6 +269,26 @@ fn strip_presentation(value: &str) -> &str {
     .iter()
     .find_map(|suffix| value.strip_suffix(suffix))
     .unwrap_or(value)
+}
+
+fn channel_credit(channel: &str, artists: &[String]) -> bool {
+    let primary = &artists[0];
+    let full = artists.join(" ");
+    let credit = channel.strip_suffix(" topic").unwrap_or(channel);
+    credit == primary.as_str() || credit == full.as_str()
+        || channel.replace(' ', "") == format!("{}vevo", primary.replace(' ', ""))
+}
+
+fn known_guests(mut credit: &str, artists: &[String]) -> bool {
+    while !credit.is_empty() {
+        let next = artists.iter().skip(1)
+            .flat_map(|artist| [artist.as_str(), artist.strip_prefix("l ").unwrap_or(artist)])
+            .filter(|artist| credit == *artist || credit.strip_prefix(artist).is_some_and(|tail| tail.starts_with(' ')))
+            .max_by_key(|artist| artist.len());
+        let Some(artist) = next else { return false };
+        credit = credit[artist.len()..].trim_start();
+    }
+    true
 }
 
 fn clean_title<'a>(value: &'a str, artists: &[String]) -> (&'a str, Option<&'static str>) {
@@ -212,9 +301,7 @@ fn clean_title<'a>(value: &'a str, artists: &[String]) -> (&'a str, Option<&'sta
         .into_iter()
         .find_map(|marker| {
             let (name, guest) = value.rsplit_once(marker)?;
-            let known_guest = artists.iter().skip(1).any(|artist| artist == guest)
-                || (artists.len() > 2 && artists[1..].join(" ") == guest);
-            known_guest.then_some(name)
+            known_guests(guest, artists).then_some(name)
         })
         .unwrap_or(value);
     (value, version)
@@ -224,8 +311,10 @@ fn matches_title(value: &str, title: &str, artists: &[String]) -> bool {
     let candidate = normalize(value);
     let candidate = strip_presentation(&candidate);
     let (title, version) = clean_title(title, artists);
+    let title = comparable_title(title);
     let matches = |value| {
         let (actual, actual_version) = clean_title(value, artists);
+        let actual = comparable_title(actual);
         actual == title
             && (actual_version.is_none() || version.is_none() || actual_version == version)
     };
@@ -247,7 +336,29 @@ fn matches_title(value: &str, title: &str, artists: &[String]) -> bool {
         })
 }
 
+fn comparable_title(title: &str) -> String {
+    let mut words = title.split_whitespace().peekable();
+    let mut comparable = Vec::new();
+    while let Some(word) = words.next() {
+        let word = match word {
+            "remasterise" | "remastered" => "remaster",
+            "n" | "nº" | "nr" | "numero" | "number"
+                if words.peek().is_some_and(|next| next.bytes().all(|byte| byte.is_ascii_digit())) => "no",
+            _ => word,
+        };
+        comparable.push(word);
+    }
+    comparable.join(" ")
+}
+
 type Rank = (bool, bool, u32, std::cmp::Reverse<u32>);
+
+fn edition_marker(title: &str) -> bool {
+    title.split_whitespace().any(|word| matches!(word,
+        "live" | "remix" | "remaster" | "remastered" | "remasterise" | "cover" | "tribute"
+            | "instrumental" | "karaoke" | "sped" | "slowed" | "acoustic" | "acoustique"
+            | "edit" | "demo" | "reprise" | "mix" | "version" | "reaction" | "review"))
+}
 
 fn rank(
     media: &Media,
@@ -258,7 +369,6 @@ fn rank(
 ) -> Option<Rank> {
     if media.is_playlist
         || !media.formats.iter().any(|format| format.audio)
-        || !matches_title(&media.title, title, artists)
     {
         return None;
     }
@@ -278,13 +388,25 @@ fn rank(
     });
     let topic = channel == format!("{primary} topic") || channel == format!("{full_credit} topic");
     let vevo = channel.replace(' ', "") == format!("{}vevo", primary.replace(' ', ""));
-    if !artist_credit && channel != *primary && channel != full_credit && !topic && !vevo {
+    if !artist_credit && !channel_credit(&channel, artists) {
         return None;
     }
     let official = topic
         || vevo
         || (from_music && artist_credit)
         || (media.music.verified_channel && channel == *primary);
+    let same_title = matches_title(&media.title, title, artists);
+    let structured_match = !same_title
+        && official
+        && artist_credit
+        && duration.is_some()
+        && !edition_marker(&normalize(&media.title))
+        && !edition_marker(title)
+        && media.music.track.as_deref()
+            .is_some_and(|track| matches_title(track, title, artists));
+    if !same_title && !structured_match {
+        return None;
+    }
     let difference = match duration {
         Some(expected) => {
             let difference =
@@ -382,6 +504,54 @@ mod tests {
             260,
         );
         assert!(rank(&remix, "dieu merci", &artists, Some(260.253), false).is_none());
+    }
+
+    #[test]
+    fn matches_reordered_guests_without_accepting_other_versions() {
+        let artists = artist_names("Sniper, Haroun, 113, Diam's, L’Skadrille, Sinik");
+        let source = candidate(
+            "Panam Hall Starz (feat. 113, Diam's, Haroun, Sinik, Skadrille)",
+            "Sniper - Topic", 468,
+        );
+        assert!(rank(&source, "panam hall starz", &artists, Some(468.0), true).is_some());
+        assert!(!matches_title("Panam Hall Starz feat. Autre artiste", "panam hall starz", &artists));
+        assert!(!matches_title("Panam Hall Starz feat. Haroun (Remix)", "panam hall starz", &artists));
+    }
+
+    #[test]
+    fn keeps_spelling_and_edition_in_the_search() {
+        let track = CatalogTrack {
+            title: "Óλά Καλά".into(),
+            artist: Some("Artiste".into()),
+            duration: Some(200.0),
+            url: String::new(),
+        };
+        assert_eq!(search_query(&track, &normalize(&track.title), &artist_names("Artiste")), "Óλά Καλά Artiste");
+        let artists = artist_names("Artiste");
+        assert!(matches_title("Le cactus de Sibérie (Remastered)", "le cactus de siberie remasterise", &artists));
+        assert!(!matches_title("Hypnotize (2007 Remastered)", "hypnotize 2014 remaster", &artists));
+        assert!(!matches_title("Hypnotize", "hypnotize 2014 remaster", &artists));
+        assert!(matches_title("Ballade n° 4 in F Minor Op. 52", "ballade no 4 in f minor op 52", &artists));
+    }
+
+    #[test]
+    fn verifies_structured_credits_from_an_official_source_without_matching_other_versions() {
+        let artists = artist_names("Nekfeu");
+        let mut source = candidate("Nekfeu — extrait de l’album", "Nekfeu - Topic", 215);
+        source.music.track = Some("Les étoiles vagabondes".into());
+        source.music.artist = Some("Nekfeu".into());
+        let titles = ordered_candidates(&[PlaylistEntry {
+            id: "official".into(), url: source.url.clone(), title: source.title.clone(),
+            duration: Some(215.0), creator: source.music.channel.clone(), media_key: None,
+        }], "les etoiles vagabondes", &artists, Some(215.0)).len();
+        assert_eq!(titles, 1);
+        assert!(rank(&source, "les etoiles vagabondes", &artists, Some(215.0), false).is_some());
+        assert!(rank(&source, "les etoiles vagabondes", &artists, Some(195.0), false).is_none());
+        source.title = "Les étoiles vagabondes (Live à Paris)".into();
+        assert!(rank(&source, "les etoiles vagabondes", &artists, Some(215.0), false).is_none());
+        source.title = "Vidéo complète".into();
+        source.music.channel = Some("Chaîne indépendante".into());
+        assert!(rank(&source, "les etoiles vagabondes", &artists, Some(215.0), false).is_none());
     }
 
     #[test]

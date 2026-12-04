@@ -110,6 +110,7 @@ export interface PlaylistEntry {
   mediaKey?: string | null;
 }
 export interface Media {
+  catalogTrack?: string;
   id: string;
   url: string;
   title: string;

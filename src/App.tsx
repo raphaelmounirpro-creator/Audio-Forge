@@ -103,6 +103,8 @@ const videoFormats = [
 type BatchResult = {
   unmatched: string[];
   errors: number;
+  repeated: number;
+  queued: number;
   firstError?: string;
   cancelled: boolean;
 };
@@ -358,12 +360,18 @@ export function App() {
                     const errors = batch?.errors
                       ? ` ${plural(batch.errors, "échec", "échecs")} pendant la préparation. ${batch.firstError ?? ""}`
                       : "";
+                    const queued = batch?.queued
+                      ? ` ${plural(batch.queued, "titre déjà en file", "titres déjà en file")}.`
+                      : "";
+                    const repeated = batch?.repeated
+                      ? ` ${plural(batch.repeated, "entrée répétée dans la liste", "entrées répétées dans la liste")}.`
+                      : "";
                     const cancelled = batch?.cancelled ? " Préparation arrêtée." : "";
                     const main = count
                       ? `${plural(count, "tâche ajoutée", "tâches ajoutées")} à la file.${ignored}`
                       : `Aucun média ajouté.${ignored}`;
                     setNotice({
-                      text: main + omitted + errors + cancelled,
+                      text: main + repeated + queued + omitted + errors + cancelled,
                       error: Boolean(batch?.errors),
                     });
                     if (count && !omitted && !errors && !cancelled) {
@@ -510,7 +518,7 @@ function Home({
               title: m.title,
               duration: m.duration,
               mediaKey: m.mediaKey,
-              details: { creator: m.creator, duration: m.duration },
+              details: { creator: m.creator, duration: m.duration, catalogTrack: m.catalogTrack },
             },
           ];
     },
@@ -707,6 +715,8 @@ function Home({
               ...analyzed,
               title: track.title,
               creator: track.artist || analyzed.creator,
+              duration: track.duration ?? analyzed.duration,
+              catalogTrack: track.url,
               music: { ...analyzed.music, track: track.title, artist: track.artist || analyzed.music?.artist },
             }
             : analyzed;
@@ -820,6 +830,7 @@ function Home({
     }>>,
     onItem?: (index: number, message?: string) => void,
     beforePreparing?: () => Promise<void>,
+    repeated = 0,
   ) {
     if (busy || adding || batch.current) return;
     if (!destination.trim()) {
@@ -832,6 +843,7 @@ function Home({
     showBatchStatus(totalLabel);
     let count = 0;
     let skipped = 0;
+    let queued = 0;
     let errors = 0;
     let firstError: string | undefined;
     const unmatched: string[] = [];
@@ -876,7 +888,8 @@ function Home({
           if (controller.signal.aborted) break;
           if (typeof error === "object" && error !== null && "code" in error &&
             (error.code === "ALREADY_DOWNLOADED" || error.code === "DUPLICATE")) {
-            skipped++;
+            if (error.code === "DUPLICATE") queued++;
+            else skipped++;
             onItem?.(index);
           } else {
             errors++;
@@ -888,7 +901,7 @@ function Home({
       }
       if (batch.current) {
         await onEnqueued(count, skipped, {
-          unmatched, errors, firstError, cancelled: controller.signal.aborted,
+          unmatched, errors, firstError, repeated, queued, cancelled: controller.signal.aborted,
         });
       }
     } catch (error) {
@@ -905,7 +918,7 @@ function Home({
     const tracks = [...new Map(requested.map((track) => [track.url, track])).values()];
     const outcomes = new Map<string, CatalogProblem | null>();
     await runBatch("Préparation du catalogue…", async (signal) => {
-      const completed = new Set(await native.existingCatalogOutputs(tracks.map((track) => track.url), outputOptions));
+      const completed = new Set(await native.existingCatalogOutputs(tracks, outputOptions));
       const playlist = catalog.tracks.length > 1 ? { id: catalog.url, title: catalog.title } : undefined;
       return tracks.map((track) => ({
         title: track.title,
@@ -917,14 +930,14 @@ function Home({
           return source ? {
             source,
             track,
-            details: { creator: track.artist, duration: source.duration, playlist, catalogTrack: track.url },
+            details: { creator: track.artist, duration: track.duration ?? source.duration, playlist, catalogTrack: track.url },
           } : null;
         },
       }));
     }, (index, message) => {
       const track = tracks[index];
       if (track) outcomes.set(track.url, message ? { track, message } : null);
-    }, prepare);
+    }, prepare, requested.length - tracks.length);
     if (outcomes.size) setCatalogProblems((previous) => {
       const current = new Map((previous[catalog.url] ?? []).map((problem) => [problem.track.url, problem]));
       for (const [url, problem] of outcomes) {

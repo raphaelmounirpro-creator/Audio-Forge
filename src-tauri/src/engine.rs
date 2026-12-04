@@ -107,7 +107,7 @@ pub async fn search_music(
     query: &str,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Vec<PlaylistEntry>> {
-    search_music_on(tools, query, MusicSource::Youtube, cancel).await
+    search_music_on(tools, query, MusicSource::Youtube, 6, cancel).await
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +121,7 @@ pub(crate) async fn search_music_on(
     tools: &Tools,
     query: &str,
     source: MusicSource,
+    limit: usize,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Vec<PlaylistEntry>> {
     let query = query.trim();
@@ -136,14 +137,14 @@ pub(crate) async fn search_music_on(
             url.set_fragment(Some("songs"));
             url.to_string()
         }
-        MusicSource::Youtube => format!("ytsearch6:{query}"),
-        MusicSource::SoundCloud => format!("scsearch6:{query}"),
+        MusicSource::Youtube => format!("ytsearch{limit}:{query}"),
+        MusicSource::SoundCloud => format!("scsearch{limit}:{query}"),
     };
     args.extend([
         "--dump-single-json".into(),
         "--flat-playlist".into(),
         "--playlist-end".into(),
-        "6".into(),
+        limit.to_string(),
         "--skip-download".into(),
         "--".into(),
         target,
@@ -163,7 +164,7 @@ pub(crate) async fn search_music_on(
             _ => matches!(url.host_str(), Some("www.youtube.com" | "youtube.com" | "music.youtube.com"))
                 && url.path() == "/watch",
         })
-    }).take(6).collect())
+    }).take(limit).collect())
 }
 
 fn media_key(data: &Value) -> Option<String> {

@@ -294,7 +294,7 @@ fn spotify_catalog(link: &Link, html: &str) -> Result<Catalog> {
             .into_iter()
             .flatten()
             .filter_map(|artist| text(&artist["name"]))
-            .take(8)
+            .take(24)
             .collect::<Vec<_>>();
         let artist = if artist_names.is_empty() {
             text(&track["subtitle"])

@@ -3,8 +3,8 @@
   "target": "x86_64-pc-windows-msvc",
   "inputs": {
     "LICENSE": "cfa6a5ef7ad6909290bc7a3b8adf95b1b984c7e751e5c04fec087de96826b8a3",
-    "package-lock.json": "39e81e9e7800e9ec38761befa595334853fd252e4284b706368e646a87a64c15",
-    "src-tauri/Cargo.lock": "235c5c969aa4762709bbca2b134f5328107e9393b29f0d21160b0540484645c5",
+    "package-lock.json": "382bc82be7909f5ea2afc83b043a7f06dac42e1eebbb7912dbbe5c7c79a0a80a",
+    "src-tauri/Cargo.lock": "e38117061f8cbf5f2276382cdc262aa415294f8cbbfb388ec05a4f9bf955b461",
     "src-tauri/notices/supplements.lock.json": "82a0783886976f376b3c219dbf7dc3f0b4d39ab1ca26fae5bb0ac433643c0828"
   },
   "notices": {

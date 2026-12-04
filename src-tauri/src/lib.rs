@@ -200,11 +200,11 @@ mod desktop {
     #[tauri::command]
     async fn get_existing_catalog_outputs(
         queue: State<'_, AppQueue>,
-        urls: Vec<String>,
+        tracks: Vec<crate::catalog::CatalogTrack>,
         output: OutputOptions,
     ) -> Result<Vec<String>> {
         let queue = queue.inner().clone();
-        tokio::task::spawn_blocking(move || queue.existing_catalog_outputs(&urls, output))
+        tokio::task::spawn_blocking(move || queue.existing_catalog_outputs(&tracks, output))
             .await.map_err(AppError::internal)?
     }
     #[tauri::command]

@@ -350,9 +350,34 @@ describe("parcours natifs avec IPC simulé", () => {
     await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
     await user.click(await screen.findByRole("button", { name: "Lancer le téléchargement" }));
     expect(await screen.findByText("27 tâches ajoutées à la file. 73 fichiers existants ignorés.")).toBeVisible();
+    expect(mock.existingCatalogOutputs).toHaveBeenCalledExactlyOnceWith(
+      tracks, expect.objectContaining({ kind: "audio", format: "mp3" }),
+    );
     expect(mock.resolveMusic).toHaveBeenCalledTimes(27);
     expect(mock.resolveMusic.mock.calls[0][0]).toEqual(tracks[73]);
     expect(mock.enqueue.mock.calls[0][2]).toEqual(expect.objectContaining({ catalogTrack: tracks[73].url }));
+  });
+
+  it("distingue les entrées répétées, les fichiers existants et les tâches déjà en file", async () => {
+    const user = userEvent.setup();
+    const url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+    const tracks = ["Déjà enregistré", "Déjà en file"].map((title, index) => ({
+      url: `https://open.spotify.com/track/${String(index).padStart(22, "0")}`,
+      title, artist: "Artiste", duration: 200,
+    }));
+    mock.importCatalog.mockResolvedValue({
+      url, tracks: [tracks[0], tracks[1], tracks[1]], title: "Playlist", partial: false,
+    });
+    mock.existingCatalogOutputs.mockResolvedValue([tracks[0].url]);
+    mock.resolveMusic.mockResolvedValue(media);
+    mock.enqueue.mockRejectedValueOnce({ code: "DUPLICATE" });
+    render(<App />);
+    await user.type(await screen.findByLabelText("Vos liens audio ou vidéo"), url);
+    await user.click(screen.getByRole("button", { name: "Analyser les liens" }));
+    await user.click(await screen.findByRole("button", { name: "Télécharger la liste entière" }));
+    expect(await screen.findByText(/1 fichier existant ignoré\. 1 entrée répétée dans la liste\. 1 titre déjà en file\./))
+      .toBeVisible();
+    expect(mock.resolveMusic).toHaveBeenCalledExactlyOnceWith(tracks[1]);
   });
 
   it("arrête la préparation pendant l’attente d’une place sans en ajouter ensuite", async () => {
@@ -425,7 +450,9 @@ describe("parcours natifs avec IPC simulé", () => {
     await user.click(await screen.findByRole("button", { name: "Ajouter aux téléchargements" }));
     expect(mock.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ url: source, destination: settings.destination, tags: expect.objectContaining({ title: "Skyward", artist: "Scott Buckley" }) }),
-      false, expect.any(Object),
+      false, expect.objectContaining({
+        catalogTrack: "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", duration: 260,
+      }),
     );
   });
   it("prépare les composants manquants puis reprend automatiquement la première analyse", async () => {

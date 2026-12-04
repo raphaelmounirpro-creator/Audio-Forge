@@ -152,27 +152,61 @@ impl Queue {
 
     pub(crate) fn existing_catalog_outputs(
         &self,
-        urls: &[String],
+        tracks: &[crate::catalog::CatalogTrack],
         output: OutputOptions,
     ) -> Result<Vec<String>> {
-        if urls.len() > 5_000 {
+        if tracks.len() > 5_000 {
             return Err(AppError::new("INVALID_SETTINGS", "Trop de titres à vérifier en une fois."));
         }
         let request = output.request(String::new());
         request.validate()?;
         let profile = output_profile(&request);
-        let ids: HashSet<_> = urls.iter().filter_map(|url| crate::catalog::track_identity(url)).collect();
+        let requested: Vec<_> = tracks
+            .iter()
+            .filter_map(|track| {
+                let id = crate::catalog::track_identity(&track.url)?;
+                let recording = if request.kind == "audio" {
+                    recording(&track.title, track.artist.as_deref(), track.duration)
+                } else {
+                    None
+                };
+                Some((&track.url, id, recording))
+            })
+            .collect();
+        let ids: HashSet<_> = requested.iter().map(|(_, id, _)| id.as_str()).collect();
+        let keys: HashSet<_> = requested.iter().filter_map(|(_, _, item)| {
+            item.as_ref().map(|(key, _)| key)
+        }).collect();
         let candidates: Vec<_> = self.tasks.lock().map_err(AppError::internal)?.iter()
             .filter(|task| {
                 task.status == Status::Completed
+                    && task.local_source.is_none()
                     && output_profile(&task.request) == profile
-                    && task.details.catalog_track.as_ref().is_some_and(|id| ids.contains(id))
             })
             .cloned()
             .collect();
-        let found: HashSet<_> = candidates.into_iter().filter(|task| existing_file(task).is_some())
-            .filter_map(|task| task.details.catalog_track).collect();
-        Ok(found.into_iter().collect())
+        let mut existing_ids = HashSet::new();
+        let mut existing_recordings: HashMap<_, Vec<_>> = HashMap::new();
+        for task in candidates {
+            let id = task.details.catalog_track.as_ref().filter(|id| ids.contains(id.as_str()));
+            let known = task_recording(&task.request, &task.details)
+                .filter(|(key, _)| keys.contains(key));
+            if (id.is_some() || known.is_some()) && existing_file(&task).is_some() {
+                if let Some(id) = id {
+                    existing_ids.insert(id.clone());
+                }
+                if let Some((key, duration)) = known {
+                    existing_recordings.entry(key).or_default().push(duration);
+                }
+            }
+        }
+        Ok(requested.iter().filter(|(_, id, item)| {
+            existing_ids.contains(id) || item.as_ref().is_some_and(|(key, duration)| {
+                existing_recordings.get(key).is_some_and(|values| {
+                    values.iter().any(|known| same_duration(*known, *duration))
+                })
+            })
+        }).map(|(url, _, _)| (*url).clone()).collect())
     }
 
     pub fn enqueue_local(&self, output: OutputOptions, path: &Path) -> Result<Task> {
@@ -218,6 +252,7 @@ impl Queue {
             .or_else(|| youtube_key(&request.url));
         let details = checked_details(details);
         let profile = output_profile(&request);
+        let incoming_recording = task_recording(&request, &details);
         let mut tasks = self.tasks.lock().map_err(AppError::internal)?;
         for t in tasks.iter_mut().filter(|t| {
             output_profile(&t.request) == profile
@@ -226,7 +261,14 @@ impl Queue {
                     || (details.catalog_track.is_some() && details.catalog_track == t.details.catalog_track)
                     || media_key
                         .as_deref()
-                        .is_some_and(|key| task_media_key(t).as_deref() == Some(key)))
+                        .is_some_and(|key| task_media_key(t).as_deref() == Some(key))
+                    || (local_source.is_none()
+                        && (details.catalog_track.is_some() || t.details.catalog_track.is_some())
+                        && incoming_recording.as_ref().is_some_and(|(key, duration)| {
+                            task_recording(&t.request, &t.details).is_some_and(|(known, length)| {
+                                *key == known && same_duration(*duration, length)
+                            })
+                        })))
         }) {
             if !t.status.terminal() && t.request.destination == request.destination {
                 return Err(AppError::new(
@@ -235,7 +277,11 @@ impl Queue {
                 ));
             }
             if !allow_existing && t.status == Status::Completed && existing_file(t).is_some() {
-                if t.details.catalog_track.is_none() && details.catalog_track.is_some() {
+                if t.details.catalog_track.is_none()
+                    && details.catalog_track.is_some()
+                    && (t.request.url == request.url
+                        || media_key.as_deref().is_some_and(|key| task_media_key(t).as_deref() == Some(key)))
+                {
                     let mut known = t.clone();
                     known.details.catalog_track.clone_from(&details.catalog_track);
                     self.storage.save_task(&known)?;
@@ -962,6 +1008,37 @@ fn output_profile(request: &DownloadRequest) -> (&str, &str, u32, u16) {
     let (_, kind, format, quality, bitrate) = request.output_key();
     (kind, format, quality, bitrate)
 }
+
+type Recording = ((String, String), f64);
+
+fn recording(title: &str, artist: Option<&str>, duration: Option<f64>) -> Option<Recording> {
+    let artist = artist?;
+    let duration = duration.filter(|value| (1.0..=36_000.0).contains(value))?;
+    if title.chars().take(501).count() > 500 || artist.chars().take(501).count() > 500 {
+        return None;
+    }
+    let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let title = normalize(title);
+    let artist = normalize(artist);
+    // Keep every word and punctuation mark that can distinguish an edition.
+    (!title.is_empty() && !artist.is_empty()).then_some(((title, artist), duration))
+}
+
+fn task_recording(request: &DownloadRequest, details: &MediaDetails) -> Option<Recording> {
+    if request.kind != "audio" {
+        return None;
+    }
+    request.tags.as_ref()
+        .and_then(|tags| recording(&tags.title, tags.artist.as_deref(), details.duration))
+        .or_else(|| {
+            details.catalog_track.as_ref()?;
+            recording(&request.title, details.creator.as_deref(), details.duration)
+        })
+}
+
+fn same_duration(first: f64, second: f64) -> bool {
+    (first - second).abs() <= 2.0
+}
 /// Finished entries repeating the same media, format and folder. Each group
 /// keeps its most recent completed entry whose file still exists (otherwise
 /// its most recent entry), so the last copy on disk is never a duplicate.
@@ -1114,16 +1191,55 @@ mod tests {
             kind: "audio".into(), format: "mp3".into(), quality: 0, bitrate: 192,
             destination: f.root.display().to_string(), metadata: true,
         };
-        let urls = [track.to_owned()];
-        assert!(f.queue.existing_catalog_outputs(&urls, output.clone()).unwrap().is_empty());
+        let tracks = [crate::catalog::CatalogTrack {
+            url: track.into(), title: "Titre".into(), artist: None, duration: None,
+        }];
+        assert!(f.queue.existing_catalog_outputs(&tracks, output.clone()).unwrap().is_empty());
         let details = MediaDetails { catalog_track: Some(track.into()), ..Default::default() };
         assert_eq!(code(f.queue.enqueue_media(request(source, "mp3", &f.root), false, details.clone())), "ALREADY_DOWNLOADED");
         assert_eq!(f.queue.storage.tasks().unwrap()[0].details.catalog_track.as_deref(), Some(track));
-        assert_eq!(f.queue.existing_catalog_outputs(&urls, output.clone()).unwrap(), urls);
+        assert_eq!(f.queue.existing_catalog_outputs(&tracks, output.clone()).unwrap(), [track]);
         assert_eq!(code(f.queue.enqueue_media(request("https://vimeo.com/2", "mp3", &f.root), false, details)), "ALREADY_DOWNLOADED");
-        assert!(f.queue.existing_catalog_outputs(&urls, OutputOptions { format: "flac".into(), ..output.clone() }).unwrap().is_empty());
+        assert!(f.queue.existing_catalog_outputs(&tracks, OutputOptions { format: "flac".into(), ..output.clone() }).unwrap().is_empty());
         std::fs::remove_file(f.root.join("Titre [a].mp3")).unwrap();
-        assert!(f.queue.existing_catalog_outputs(&urls, output).unwrap().is_empty());
+        assert!(f.queue.existing_catalog_outputs(&tracks, output).unwrap().is_empty());
+    }
+
+    #[test]
+    fn catalog_matches_old_tagged_audio_across_sources_and_keeps_distinct_editions() {
+        let source = "https://vimeo.com/1";
+        let track = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8?si=partage";
+        let f = fixture(&[("a", source, "mp3", Status::Completed, true, 1)]);
+        f.queue.update("a", |task| {
+            task.request.tags = Some(crate::domain::TrackTags {
+                title: "Mon titre".into(), artist: Some("Mon artiste".into()), cover: None,
+            });
+            task.details.duration = Some(210.0);
+        }).unwrap();
+        let output = OutputOptions {
+            kind: "audio".into(), format: "mp3".into(), quality: 0, bitrate: 192,
+            destination: f.root.display().to_string(), metadata: true,
+        };
+        let mut tracks = [crate::catalog::CatalogTrack {
+            url: track.into(), title: "Mon titre".into(), artist: Some("Mon artiste".into()),
+            duration: Some(211.0),
+        }];
+        assert_eq!(f.queue.existing_catalog_outputs(&tracks, output.clone()).unwrap(), [track]);
+        let mut request = request("https://vimeo.com/2", "mp3", &f.root);
+        request.title = "Mon titre".into();
+        let details = MediaDetails {
+            creator: tracks[0].artist.clone(), duration: tracks[0].duration,
+            catalog_track: Some(track.into()), ..Default::default()
+        };
+        assert_eq!(code(f.queue.enqueue_media(request.clone(), false, details.clone())), "ALREADY_DOWNLOADED");
+        assert!(f.queue.tasks().unwrap()[0].details.catalog_track.is_none());
+        tracks[0].duration = Some(235.0);
+        assert!(f.queue.existing_catalog_outputs(&tracks, output.clone()).unwrap().is_empty());
+        tracks[0].duration = Some(210.0);
+        tracks[0].title.push_str(" (Live)");
+        assert!(f.queue.existing_catalog_outputs(&tracks, output.clone()).unwrap().is_empty());
+        std::fs::remove_file(f.root.join("Titre [a].mp3")).unwrap();
+        assert!(f.queue.enqueue_media(request, false, details).is_ok());
     }
 
     #[tokio::test]
