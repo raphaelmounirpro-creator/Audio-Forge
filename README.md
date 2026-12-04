@@ -7,6 +7,21 @@ Application Windows 10/11 x64 en français pour convertir des fichiers locaux et
 - **Installateur Windows 10/11 x64 (.exe)** — publication en attente. [Voir les versions Windows sur GitHub Releases](https://github.com/raphaelmounirpro-creator/Audio-Forge/releases) · [État de la distribution](docs/distribution/README.md)
 - [Télécharger le code source (ZIP)](https://github.com/raphaelmounirpro-creator/Audio-Forge/archive/refs/heads/main.zip) pour compiler AudioForge.
 
+### Installer depuis le ZIP sur Windows
+
+1. Téléchargez le ZIP ci-dessus. Dans l’Explorateur Windows, faites un clic droit sur l’archive, choisissez **Extraire tout**, puis ouvrez le dossier `Audio-Forge-main` qui contient `package.json`.
+2. Installez [Node.js 26 x64](https://nodejs.org/fr/download) et [Rust via rustup](https://www.rust-lang.org/tools/install) avec la chaîne `stable-x86_64-pc-windows-msvc`. Dans l’installateur Microsoft C++ Build Tools, sélectionnez **Développement Desktop en C++** avec MSVC et le SDK Windows. Installez le runtime Microsoft Edge WebView2 s’il manque. [Prérequis Windows de Tauri](https://v2.tauri.app/start/prerequisites/#windows)
+3. Ouvrez un terminal PowerShell dans le dossier contenant `package.json`, puis lancez ces commandes dans l’ordre. La première compilation nécessite une connexion Internet.
+
+   ```powershell
+   npm.cmd ci
+   npm.cmd run desktop:build
+   ```
+
+4. Une fois la compilation terminée, ouvrez `src-tauri\target\release\bundle\nsis`, lancez `AudioForge_<version>_x64-setup.exe` et suivez l’assistant. Vous pouvez ensuite ouvrir **AudioForge** depuis le menu Démarrer.
+
+Le ZIP contient les sources. La compilation crée l’installateur sur votre PC. AudioForge télécharge et vérifie les composants multimédias nécessaires à la première analyse de lien.
+
 ## Voir l'interface
 
 Depuis PowerShell dans le dossier du projet :
